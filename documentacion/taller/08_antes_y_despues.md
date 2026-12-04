@@ -124,3 +124,18 @@ Al ejecutar la Tarea 3 (Despacho) con usuarios reales, los datos no aparecían n
 | **Problema** | El botón «Liquidar» pedía confirmación con `confirm()` nativo, que el navegador integrado y los bloqueadores suprimen: el clic no hacía nada y no se enviaba ninguna petición. |
 | **Cambio en código** | `fabriquines_diario.ejs`, `anilladores_recepcion.ejs` y `empaque_recepcion.ejs` usan `UI.confirm`, el diálogo accesible del sistema de diseño; el de Fabriquines explica que el trabajador volverá a la lista cuando tenga una tarea nueva. |
 | **Verificación** | Clic real en «Liquidar» de F09: aparece el diálogo, «Sí, liquidar» guarda la liquidación y abre el comprobante en la misma pestaña. |
+
+
+## Tercera ronda: códigos por rol, panel de trabajadores y liquidación de anilladores
+
+| Campo | Registro |
+|---|---|
+| **Problema 1 · trabajadores** | Solo los fabriquines tenían código (F01…); anilladores, envolvedoras y empacadores se identificaban solo por nombre, y la gestión de trabajadores era una lista única sin separar el alta, el cambio de códigos y la consulta. Además, asignar la semana a una envolvedora fallaba al guardar: `recepcion_envolvedoras.empleado_id` era numérico y las envolvedoras nuevas usan UUID. |
+| **Cambio 1** | Migración `v3.4_empleados_codigos.sql`: columna `codigo` en las tres tablas que no la tenían, tabla `config_codigos` con la inicial de cada rol (F, A, E, P), códigos consecutivos para los trabajadores existentes y `empleado_id` pasado a texto. `src/lib/empleados.js` genera el siguiente código y evita repetirlo entre roles. `/empleados` se divide en tres pestañas (Registrar, Modificar códigos, Lista), construidas con el componente nuevo `data-pestanas` de `ui.js` (WAI-ARIA, flechas del teclado, recuerda la última pestaña). Solo el administrador cambia códigos e iniciales. |
+| **Problema 2 · anilladores** | La liquidación del anillador no dejaba comprobante reimprimible, no validaba hoja vacía ni doble liquidación, y la nómina solo mostraba a los fabriquines. |
+| **Cambio 2** | `/anilladores/liquidar` valida y guarda en la misma pestaña (Post/Redirect/Get) y abre el comprobante `formato_liquidacion_anillador`; el pago se calcula como tabacos recibidos × precio de la hoja. Nueva pantalla `/anilladores/liquidaciones` con el historial; Nómina lista las liquidaciones de fabriquines y anilladores, y el pago archiva la hoja y registra la salida de dinero en el Kardex. El anillado pasa a descontar del inventario de «Tabacos», antes de la envoltura. Se añadieron mejoras menores de etiquetas y estilos en Kardex, Usuarios, Equipos y Pedidos. |
+| **Verificación** | Con sesión de administrador y datos de prueba (borrados al final): se crearon un trabajador por rol y recibieron F65, A07, E03 y P04; el cambio de código a `AZ99` funcionó y un código repetido (`E01`) se rechazó con 422; una hoja de envolvedora con UUID se guardó como pendiente; una inicial inválida (`f1`) se rechazó. Las 11 pantallas tocadas respondieron 200 sin errores de render. |
+
+**Fallo hallado al verificar:** con la clave pública de Supabase, la tabla `config_codigos` quedaba bloqueada por RLS (error 42501), por lo que no se podían guardar las iniciales. Se añadió una política al paso 5 de la migración y, tras ejecutarla, las 4 filas (F, A, E, P) se guardan y leen bien.
+
+**No probado:** el formato de impresión del comprobante de anillador con una liquidación real (no se inventaron datos de pago) y el cambio de una inicial a otra letra, para no alterar la configuración real.

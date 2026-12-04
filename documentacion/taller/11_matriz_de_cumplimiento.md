@@ -41,7 +41,7 @@ Estado a 2026-11-17, rama `feature/taller-mejoramiento` (sin *merge* a `main`). 
 1. **Pruebas con usuarios reales:** pendientes; sin ellas no se puede afirmar mejora de usabilidad percibida.
 2. **Aprendizaje del equipo:** pendiente de redactar por el equipo.
 3. **Lighthouse:** no se ejecutó.
-4. **Altas y bajas reales** en la base de datos: probadas solo para el flujo de Despacho (despacho, entrega en Bodega, Kardex e inventario, con reversión posterior); las altas de empleados siguen sin probarse.
+4. **Altas y bajas reales** en la base de datos: probadas solo para el flujo de Despacho (despacho, entrega en Bodega, Kardex e inventario, con reversión posterior); las altas de empleados (un trabajador por rol, cambio de código y hoja de envolvedora) se probaron en la tercera ronda con datos de prueba borrados al final; falta probar el comprobante de anillador con una liquidación real.
 5. **Bodega en móvil** (hallazgos 11 y 12): abierto.
 6. **Migración de los 98 manejadores en línea** a `addEventListener` y vuelta a `script-src-attr 'none'`: abierta (87 restantes).
 7. **Despliegue, *merge* a `main` y *pull request*:** no realizados (los hará el equipo). La rama `feature/taller-mejoramiento` sí está subida al repositorio. Si las pruebas con usuarios se hacen en el sitio desplegado, no incluirá estos cambios hasta el *merge*.
