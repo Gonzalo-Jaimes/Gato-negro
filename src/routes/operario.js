@@ -126,11 +126,16 @@ router.post('/guardar_envoltedora', isAdmin, async (req, res) => {
     
     if (req.body.marca) campos.marca = req.body.marca;
 
-    if (regId && regId !== '') { 
-        await supabase.from('recepcion_envolvedoras').update(campos).eq('id', regId); 
-    } else { 
-        campos.semana_inicio = tiempo.fecha; 
-        await supabase.from('recepcion_envolvedoras').insert([campos]); 
+    if (!empId) return res.send(mostrarAlerta('Falta la envolvedora', 'Elige una envolvedora de la lista desplegable antes de crear la hoja.', 'warning', '/envolvedoras/despacho'));
+
+    if (regId && regId !== '') {
+        const { error: eUpd } = await supabase.from('recepcion_envolvedoras').update(campos).eq('id', regId);
+        if (eUpd) { console.error('[guardar_envoltedora] update:', eUpd.message); return res.send(mostrarAlerta('No se pudo guardar', eUpd.message, 'error', '/envolvedoras/control')); }
+    } else {
+        campos.semana_inicio = tiempo.fecha;
+        // Si la hoja no se crea, no se toca el inventario (antes se descontaba aunque el insert fallara)
+        const { error: eIns } = await supabase.from('recepcion_envolvedoras').insert([campos]);
+        if (eIns) { console.error('[guardar_envoltedora] insert:', eIns.message); return res.send(mostrarAlerta('No se pudo crear la hoja', eIns.message + '. No se descontó inventario.', 'error', '/envolvedoras/despacho')); }
         
         // Descontar Tabacos Anillados y Papel del inventario
         if (campos.marca) {

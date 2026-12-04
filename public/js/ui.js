@@ -452,3 +452,57 @@
         return api;
     };
 })();
+
+/* ---------- Pestañas declarativas ----------
+   <div data-pestanas="clave">
+     <section data-pestana="Título de la pestaña" data-icono="➕">…</section>   (una por apartado)
+   </div>
+   Muestra un apartado a la vez, con teclado (← →), ARIA y recuerda la última pestaña de la sesión. */
+(function () {
+    function iniciar(cont) {
+        const paneles = Array.from(cont.children).filter(el => el.hasAttribute('data-pestana'));
+        if (paneles.length < 2) return;
+        const clave = 'pestana:' + location.pathname + ':' + (cont.dataset.pestanas || '');
+        const lista = document.createElement('div');
+        lista.className = 'tabs-lista';
+        lista.setAttribute('role', 'tablist');
+        const botones = paneles.map((p, i) => {
+            const id = (cont.dataset.pestanas || 'tabs') + '-' + i;
+            const b = document.createElement('button');
+            b.type = 'button'; b.className = 'tabs-tab'; b.id = 'tab-' + id;
+            b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'panel-' + id);
+            b.textContent = (p.dataset.icono ? p.dataset.icono + ' ' : '') + p.dataset.pestana;
+            p.id = p.id || 'panel-' + id; b.setAttribute('aria-controls', p.id);
+            p.setAttribute('role', 'tabpanel'); p.setAttribute('aria-labelledby', b.id);
+            lista.appendChild(b);
+            return b;
+        });
+        cont.insertBefore(lista, paneles[0]);
+        function mostrar(i, enfocar) {
+            paneles.forEach((p, j) => {
+                const act = i === j;
+                p.hidden = !act;
+                botones[j].setAttribute('aria-selected', act);
+                botones[j].tabIndex = act ? 0 : -1;
+            });
+            if (enfocar) botones[i].focus();
+            cont.dispatchEvent(new CustomEvent('pestana', { detail: { indice: i, panel: paneles[i] } }));
+            try { sessionStorage.setItem(clave, String(i)); } catch (e) {}
+        }
+        botones.forEach((b, i) => {
+            b.addEventListener('click', () => mostrar(i));
+            b.addEventListener('keydown', (e) => {
+                const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+                if (d) { e.preventDefault(); mostrar((i + d + botones.length) % botones.length, true); }
+            });
+        });
+        let ini = 0;
+        try { const g = parseInt(sessionStorage.getItem(clave), 10); if (g >= 0 && g < paneles.length) ini = g; } catch (e) {}
+        const inicial = cont.querySelector('[data-pestana][data-activa]');
+        if (inicial) ini = paneles.indexOf(inicial);
+        mostrar(ini);
+        cont.tabsMostrar = mostrar;
+    }
+    function todos() { document.querySelectorAll('[data-pestanas]').forEach(iniciar); }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', todos); else todos();
+})();

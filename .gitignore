@@ -10,3 +10,10 @@ entities.json
 # Generados localmente
 documentacion/taller/.omc/
 documentacion/taller/__pycache__/
+
+# Estado de herramientas y salidas locales
+.omc/
+**/.omc/
+graphify-out/
+documentacion/Parcial-2.zip
+.claude/

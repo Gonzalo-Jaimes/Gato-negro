@@ -3,7 +3,9 @@
 <h1>📋 Órdenes de Producción / Envoltura</h1>
 <hr>
 
+<div data-pestanas="pedidos">
 <% if (session.rol === 'fabriquin' || session.rol === 'fabricacion') { %>
+    <section data-pestana="Nueva orden de fabricación" data-icono="✚">
     <h2>Generar Nueva Orden de Fabricación</h2>
     <form action="/agregar_pedido" method="POST" class="card" style="margin-bottom: 25px;">
         <input type="hidden" name="tipo_tabaco" value="Tabacos Normales">
@@ -11,19 +13,21 @@
         <input type="number" name="cantidad_tabacos" step="1" placeholder="Ej: 1500" required style="width: 250px; margin-bottom: 15px;"><br>
         <button type="submit" class="btn" style="background: var(--success); color: black; font-weight: bold;">Generar Orden</button>
     </form>
-    <hr>
+    </section>
 <% } %>
 
 <% if (session.rol === 'envolvedor') { %>
+    <section data-pestana="Solicitar tabacos" data-icono="✚">
     <h2>Solicitar Tabacos para Envolver</h2>
     <form action="/agregar_pedido" method="POST" class="card" style="border-left: 5px solid var(--primary); margin-bottom: 25px;">
         <label><strong>¿Cuántos tabacos vas a retirar para envolver?</strong></label><br><br>
         <input type="number" name="cantidad_tabacos" step="1" placeholder="Ej: 1500" required style="width: 250px; margin-bottom: 15px;"><br>
         <button type="submit" class="btn" style="background: var(--primary); color: black; font-weight: bold;">Solicitar Material</button>
     </form>
-    <hr>
+    </section>
 <% } %>
 
+<section data-pestana="Historial de órdenes" data-icono="📋">
 <h2>Historial de Órdenes</h2>
 
 <div class="card" style="margin-bottom: 20px; display: flex; gap: 20px; align-items: center;">
@@ -118,6 +122,8 @@
     </tr>
     <% }); %>
 </table>
+</section>
+</div>
 
 <script>
     function filtrarPedidos() {

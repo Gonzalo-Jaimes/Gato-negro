@@ -51,13 +51,32 @@ router.get('/analitica', isAdmin, async (req, res) => {
 router.get('/nomina', isAdmin, async (req, res) => {
     const { data: empleados } = await supabase.from('empleados_fabriquines').select('*').order('codigo', { ascending: true });
     const { data: deudas_activas } = await supabase.from('deudores_fabriquines').select('*').eq('estado', 'ACTIVA');
-    const { data: cierres_pendientes } = await supabase.from('recepcion_diaria').select('*, empleados_fabriquines(*)').eq('estado', 'liquidado');
-    
-    res.render('finanzas/nomina', { 
-        nomina: [], 
+    // Historial permanente: toda liquidación (pendiente de pago o ya pagada) queda en Nómina
+    const ESTADOS = ['liquidado', 'pagado_y_archivado'];
+    const { data: liqFab } = await supabase.from('recepcion_diaria').select('*, empleados_fabriquines(codigo, nombre)').in('estado', ESTADOS);
+    const { data: liqAnil } = await supabase.from('recepcion_diaria_anilladores').select('*, empleados_anilladores(nombre)').in('estado', ESTADOS);
+    const DIAS = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab'];
+
+    const liquidaciones = [
+        ...(liqFab || []).map(r => ({
+            tipo: 'fabriquin', id: r.id, fecha: r.semana_inicio, pagado: r.estado === 'pagado_y_archivado',
+            nombre: r.empleados_fabriquines ? r.empleados_fabriquines.codigo + ' - ' + r.empleados_fabriquines.nombre : 'S/N',
+            total: parseFloat(r.total_ganado) || 0,
+            urlComprobante: '/imprimir_nomina_v18/' + r.id, urlPagar: '/archivar_cierre_v18/' + r.id
+        })),
+        ...(liqAnil || []).map(r => ({
+            tipo: 'anillador', id: r.id, fecha: r.semana_inicio, pagado: r.estado === 'pagado_y_archivado',
+            nombre: r.empleados_anilladores ? r.empleados_anilladores.nombre : 'S/N',
+            total: DIAS.reduce((t, d) => t + (parseInt(r[`${d}_tabacos`]) || 0), 0) * (parseInt(r.precio_tabaco) || 11),
+            urlComprobante: '/anilladores/liquidacion/' + r.id, urlPagar: '/anilladores/archivar_cierre/' + r.id
+        }))
+    ].sort((x, y) => String(y.fecha).localeCompare(String(x.fecha)) || y.id - x.id);
+
+    res.render('finanzas/nomina', {
+        liquidaciones,
+        nomina: [],
         empleados: empleados || [],
-        deudas_activas: deudas_activas || [], 
-        cierres_pendientes: cierres_pendientes || [] 
+        deudas_activas: deudas_activas || []
     });
 });
 
@@ -129,7 +148,19 @@ router.get('/imprimir_nomina_v18/:id', isAdmin, async (req, res) => {
 });
 
 router.post('/archivar_cierre_v18/:id', isAdmin, async (req, res) => {
-    await supabase.from('recepcion_diaria').update({ estado: 'pagado_y_archivado' }).eq('id', req.params.id);
+    const { data: reg } = await supabase.from('recepcion_diaria').select('*, empleados_fabriquines(codigo, nombre)').eq('id', req.params.id).single();
+    if (!reg || reg.estado !== 'liquidado') return res.redirect('/nomina');
+    const { error } = await supabase.from('recepcion_diaria').update({ estado: 'pagado_y_archivado' }).eq('id', reg.id).eq('estado', 'liquidado');
+    if (error) return res.send(mostrarAlerta('Error', 'No se pudo registrar el pago: ' + error.message, 'error', '/nomina'));
+    // Salida de dinero en el Kardex (total_ganado = neto liquidado)
+    const tiempo = obtenerHoraColombia();
+    const emp = reg.empleados_fabriquines;
+    const { error: eMov } = await supabase.from('movimientos').insert([{
+        fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'SALIDA', material: 'Dinero (Nómina)',
+        cantidad: parseFloat(reg.total_ganado) || 0, usuario: req.session.usuario || 'Admin',
+        descripcion: `Pago de nómina Fabriquín: ${emp ? emp.codigo + ' - ' + emp.nombre : 'S/N'} (semana ${reg.semana_inicio})`
+    }]);
+    if (eMov) console.error('[archivar_cierre_v18] kardex:', eMov.message);
     res.redirect('/nomina');
 });
 

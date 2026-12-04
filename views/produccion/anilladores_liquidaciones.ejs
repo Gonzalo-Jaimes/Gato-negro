@@ -1,0 +1,35 @@
+<%- include('../partials/header') %>
+
+<div class="card" style="border-top: 5px solid var(--primary); padding: 20px; margin-bottom: 24px;">
+    <h2 style="margin: 0; color: var(--text-main);">🧾 Liquidaciones de Anilladores</h2>
+    <p style="margin-top: 5px; color: var(--text-muted);">Hojas ya liquidadas. Abre el comprobante para reimprimirlo.</p>
+</div>
+
+<div class="card" style="padding: 0; overflow: hidden;">
+    <table>
+        <thead>
+            <tr>
+                <th>Semana</th>
+                <th>Anillador</th>
+                <th>Tabacos</th>
+                <th>Total pagado ($)</th>
+                <th>Comprobante</th>
+            </tr>
+        </thead>
+        <tbody>
+            <% if (liquidaciones.length === 0) { %>
+                <tr><td colspan="5" style="padding: 20px; color: var(--text-muted);">Aún no hay liquidaciones de anilladores.</td></tr>
+            <% } else { liquidaciones.forEach(l => { %>
+                <tr>
+                    <td style="padding: 12px;"><%= l.reg.semana_inicio %></td>
+                    <td style="padding: 12px; font-weight: bold;"><%= l.reg.empleados_anilladores ? l.reg.empleados_anilladores.nombre : 'S/N' %></td>
+                    <td style="padding: 12px;"><%= l.totales.tabacos.toLocaleString('es-CO') %></td>
+                    <td style="padding: 12px; font-weight: bold; color: var(--primary);">$<%= l.totales.totalPagar.toLocaleString('es-CO') %></td>
+                    <td style="padding: 12px;"><a href="/anilladores/liquidacion/<%= l.reg.id %>" target="_blank" class="btn" style="padding: 6px 12px; font-size: 0.85rem; text-decoration: none;">📄 Ver / Imprimir</a></td>
+                </tr>
+            <% }) } %>
+        </tbody>
+    </table>
+</div>
+
+</body></html>

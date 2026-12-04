@@ -3,7 +3,9 @@
 <h1>⚙️ Catálogo de Máquinas y Equipos</h1>
 <hr>
 
+<div data-pestanas="equipos">
 <% if (session && session.rol === 'admin') { %>
+<section data-pestana="Registrar equipo" data-icono="✚">
 <h2>Registrar Nuevo Equipo</h2>
 <form action="/agregar" method="POST" class="card" style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px; margin-bottom: 30px;">
     
@@ -34,10 +36,10 @@
         <button type="submit" class="btn" style="background: var(--primary); color: var(--on-primary); font-weight: bold; width: 100%; padding: 12px; font-size: 16px;">💾 Guardar Máquina</button>
     </div>
 </form>
-
-<hr>
+</section>
 <% } %>
 
+<section data-pestana="Catálogo de equipos" data-icono="📋">
 <div class="card" style="margin-bottom: 20px; display: flex; align-items: center; gap: 15px;">
     <strong>🔎 Buscar máquina: </strong>
     <input type="text" id="inputBusqueda" placeholder="Buscar por nombre, código, marca, área..." style="flex: 1; max-width: 400px; background: transparent;">
@@ -145,6 +147,8 @@
     <% } %>
     <% }); %>
 </table>
+</section>
+</div>
 
 <!-- MODAL FICHA TÉCNICA (Paleta Artesanal Tabaquera v4.0) -->
 <div id="modal-ficha" style="display:none; position:fixed; inset:0; background:rgba(22, 14, 6, 0.65); backdrop-filter: blur(4px); z-index:9000; align-items:center; justify-content:center;" onclick="if(event.target===this)this.style.display='none'">

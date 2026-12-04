@@ -3,6 +3,15 @@ const router = express.Router();
 const { supabase, mostrarAlerta, obtenerHoraColombia } = require('../lib/shared');
 const { isAdmin } = require('../lib/middleware');
 
+// Pago del anillador: tabacos recibidos × precio por tabaco guardado en la hoja (11 por defecto)
+const DIAS = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab'];
+const precioAnillador = reg => parseInt(reg.precio_tabaco) || 11;
+function totalesAnillador(reg) {
+    const suma = suf => DIAS.reduce((s, d) => s + (parseInt(reg[`${d}_${suf}`]) || 0), 0);
+    const tabacos = suma('tabacos');
+    return { tabacos, cestas: suma('cestas'), totalPagar: tabacos * precioAnillador(reg) };
+}
+
 // --- REDIRECCIÓN PARA EVITAR CRASH DEL NAVEGADOR ---
 router.get('/anilladores/dashboard', (req, res) => res.redirect('/anilladores/inventario'));
 
@@ -63,13 +72,13 @@ router.post('/api/anilladores/despachar', isAdmin, async (req, res) => {
     }
 
     try {
-        const marca = modelo_anillo.includes('Intabaca') ? 'Intabaca' : 'Gato';
-        const matEnvueltos = `Tabacos Envueltos (${marca})`;
-        
-        // Validar inventario de Tabacos Envueltos
-        const { data: invTabacos } = await supabase.from('inventario').select('*').eq('material', matEnvueltos).single();
+        // El anillado va antes que la envoltura: se parte de los tabacos recibidos de fabriquines (inventario 'Tabacos')
+        const matTabacos = 'Tabacos';
+
+        // Validar inventario de Tabacos
+        const { data: invTabacos } = await supabase.from('inventario').select('*').eq('material', matTabacos).single();
         if (!invTabacos || invTabacos.cantidad < tabacos) {
-            return res.send(mostrarAlerta('Error', `No hay suficientes ${matEnvueltos} en inventario. Disponibles: ${invTabacos ? invTabacos.cantidad : 0}`, 'error'));
+            return res.send(mostrarAlerta('Error', `No hay suficientes ${matTabacos} en inventario. Disponibles: ${invTabacos ? invTabacos.cantidad : 0}`, 'error'));
         }
 
         // Validar inventario de Anillos
@@ -88,7 +97,7 @@ router.post('/api/anilladores/despachar', isAdmin, async (req, res) => {
         const tiempo = obtenerHoraColombia();
         // Registrar salidas en Kardex
         await supabase.from('movimientos').insert([
-            { fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'SALIDA', material: matEnvueltos, cantidad: tabacos, usuario: req.session.usuario || 'Admin', descripcion: `Despacho a Anillador: ${emp.nombre}` },
+            { fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'SALIDA', material: matTabacos, cantidad: tabacos, usuario: req.session.usuario || 'Admin', descripcion: `Despacho a Anillador: ${emp.nombre}` },
             { fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'SALIDA', material: modelo_anillo, cantidad: anillosTotales, usuario: req.session.usuario || 'Admin', descripcion: `Despacho a Anillador: ${emp.nombre}` }
         ]);
 
@@ -125,12 +134,10 @@ router.post('/anilladores/recepcion_guardar', isAdmin, async (req, res) => {
     };
 
     try {
-        if (registro_id && registro_id !== '') {
-            await supabase.from('recepcion_diaria_anilladores').update(campos).eq('id', registro_id);
-        } else {
-            campos.semana_inicio = tiempo.fecha;
-            await supabase.from('recepcion_diaria_anilladores').insert([campos]);
-        }
+        const { error } = (registro_id && registro_id !== '')
+            ? await supabase.from('recepcion_diaria_anilladores').update(campos).eq('id', registro_id)
+            : await supabase.from('recepcion_diaria_anilladores').insert([{ ...campos, semana_inicio: tiempo.fecha }]);
+        if (error) throw error;
         res.redirect('/anilladores/recepcion');
     } catch(e) {
         console.error(e);
@@ -146,9 +153,11 @@ router.post('/anilladores/liquidar_semana/:id', isAdmin, async (req, res) => {
     try {
         const { data: reg } = await supabase.from('recepcion_diaria_anilladores').select('*, empleados_anilladores(*)').eq('id', regId).single();
         if (!reg) return res.send(mostrarAlerta('Error', 'Registro no encontrado.', 'error'));
-        
+        if (['liquidado', 'pagado_y_archivado'].includes(reg.estado)) return res.send(mostrarAlerta('No se puede liquidar', 'Esta hoja ya fue liquidada.', 'error', '/anilladores/recepcion'));
+
         const emp = reg.empleados_anilladores;
-        const totalTabacos = reg.lun_tabacos + reg.mar_tabacos + reg.mie_tabacos + reg.jue_tabacos + reg.vie_tabacos + reg.sab_tabacos;
+        const totalTabacos = totalesAnillador(reg).tabacos;
+        if (totalTabacos <= 0) return res.send(mostrarAlerta('Hoja vacía', 'No hay tabacos guardados. Guarde la producción antes de liquidar.', 'warning', '/anilladores/recepcion'));
         const totalAnillosMerma = reg.merma_anillos || 0;
         const totalTabacosMerma = reg.merma_tabacos || 0;
 
@@ -176,16 +185,62 @@ router.post('/anilladores/liquidar_semana/:id', isAdmin, async (req, res) => {
         }
 
         // Marcar semana como liquidada
-        await supabase.from('recepcion_diaria_anilladores').update({ estado: 'liquidado' }).eq('id', regId);
-        
-        // Generar en el módulo de pagos - pendiente para nómina
-        // await supabase.from('pagos_nomina').insert([...]);
+        const { error: eEstado } = await supabase.from('recepcion_diaria_anilladores').update({ estado: 'liquidado' }).eq('id', regId);
+        if (eEstado) throw eEstado;
 
-        res.send(mostrarAlerta('Éxito', `Semana liquidada correctamente para ${emp.nombre}. ${totalTabacos} tabacos procesados.`, 'success', '/anilladores/recepcion'));
+        // Registro de la liquidación (misma tabla que usan los fabriquines): queda como respaldo del pago
+        const { totalPagar } = totalesAnillador(reg);
+        const { error: ePago } = await supabase.from('produccion_fabriquines').insert([{
+            fecha: tiempo.fecha, usuario: `${emp.nombre} (Anillador)`, cantidad_producida: totalTabacos,
+            precio_por_unidad: precioAnillador(reg), total_ganado: totalPagar, estado: 'PAGADO'
+        }]);
+        if (ePago) console.error('[anilladores liquidar] produccion_fabriquines:', ePago.message);
+
+        // Post/Redirect/Get: se abre el comprobante de liquidación en esta misma pestaña
+        res.redirect('/anilladores/liquidacion/' + regId + '?liquidado=1');
     } catch(e) {
         console.error(e);
-        res.send(mostrarAlerta('Error', 'Fallo al liquidar', 'error'));
+        res.send(mostrarAlerta('Liquidación NO completada', 'No se pudo guardar: ' + (e.message || 'error desconocido') + '. Revise la hoja antes de repetir.', 'error', '/anilladores/recepcion'));
     }
+});
+
+// ---------------- COMPROBANTE DE LIQUIDACIÓN (reimprimible) ----------------
+router.get('/anilladores/liquidacion/:id', isAdmin, async (req, res) => {
+    const { data: reg } = await supabase.from('recepcion_diaria_anilladores').select('*, empleados_anilladores(*)').eq('id', req.params.id).single();
+    if (!reg || !reg.empleados_anilladores) return res.redirect('/anilladores/liquidaciones');
+    res.render('finanzas/formato_liquidacion_anillador', {
+        empleado: reg.empleados_anilladores, reg, tiempo: obtenerHoraColombia(),
+        totales: totalesAnillador(reg), precio: precioAnillador(reg),
+        liquidadoAhora: req.query.liquidado === '1'
+    });
+});
+
+// ---------------- PAGO (ARCHIVAR LIQUIDACIÓN, desde Nómina) ----------------
+router.post('/anilladores/archivar_cierre/:id', isAdmin, async (req, res) => {
+    const { data: reg } = await supabase.from('recepcion_diaria_anilladores').select('*, empleados_anilladores(nombre)').eq('id', req.params.id).single();
+    if (!reg || reg.estado !== 'liquidado') return res.send(mostrarAlerta('No se puede pagar', 'La hoja no existe o ya fue pagada.', 'error', '/nomina'));
+    const { error } = await supabase.from('recepcion_diaria_anilladores')
+        .update({ estado: 'pagado_y_archivado' }).eq('id', reg.id).eq('estado', 'liquidado');
+    if (error) return res.send(mostrarAlerta('Error', 'No se pudo registrar el pago: ' + error.message, 'error', '/nomina'));
+    // Salida de dinero en el Kardex
+    const tiempo = obtenerHoraColombia();
+    const nombre = reg.empleados_anilladores ? reg.empleados_anilladores.nombre : 'S/N';
+    const { error: eMov } = await supabase.from('movimientos').insert([{
+        fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'SALIDA', material: 'Dinero (Nómina)',
+        cantidad: totalesAnillador(reg).totalPagar, usuario: req.session.usuario || 'Admin',
+        descripcion: `Pago de nómina Anillador: ${nombre} (semana ${reg.semana_inicio})`
+    }]);
+    if (eMov) console.error('[anilladores pago] kardex:', eMov.message);
+    res.redirect('/nomina');
+});
+
+// ---------------- LIQUIDACIONES HECHAS ----------------
+router.get('/anilladores/liquidaciones', isAdmin, async (req, res) => {
+    const { data: registros } = await supabase.from('recepcion_diaria_anilladores')
+        .select('*, empleados_anilladores(nombre, cedula)').in('estado', ['liquidado', 'pagado_y_archivado']).order('id', { ascending: false }).limit(100);
+    res.render('produccion/anilladores_liquidaciones', {
+        liquidaciones: (registros || []).map(r => ({ reg: r, totales: totalesAnillador(r) }))
+    });
 });
 
 module.exports = router;
