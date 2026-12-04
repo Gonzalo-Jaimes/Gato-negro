@@ -185,7 +185,9 @@ router.post('/anilladores/liquidar_semana/:id', isAdmin, async (req, res) => {
         }
 
         // Marcar semana como liquidada
-        const { error: eEstado } = await supabase.from('recepcion_diaria_anilladores').update({ estado: 'liquidado' }).eq('id', regId);
+        // Se guarda la fecha de liquidación para reimprimir el comprobante con su fecha real (migración v3.5; si falta la columna se liquida igual)
+        let { error: eEstado } = await supabase.from('recepcion_diaria_anilladores').update({ estado: 'liquidado', fecha_liquidacion: new Date().toISOString() }).eq('id', regId);
+        if (eEstado && /fecha_liquidacion/i.test(eEstado.message)) ({ error: eEstado } = await supabase.from('recepcion_diaria_anilladores').update({ estado: 'liquidado' }).eq('id', regId));
         if (eEstado) throw eEstado;
 
         // Registro de la liquidación (misma tabla que usan los fabriquines): queda como respaldo del pago

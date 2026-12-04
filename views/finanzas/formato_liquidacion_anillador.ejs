@@ -46,9 +46,9 @@
         <table class="datos-empleado">
             <tr>
                 <td style="width: 20%;">FECHA LIQ:</td>
-                <td style="width: 40%; font-weight: normal;"><%= tiempo.fecha %> <%= tiempo.hora %></td>
+                <td style="width: 40%; font-weight: normal;"><% if (reg.fecha_liquidacion) { %><%= new Date(reg.fecha_liquidacion).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'short', timeStyle: 'short' }) %><% } else if (liquidadoAhora) { %><%= tiempo.fecha %> <%= tiempo.hora %><% } else { %>No registrada<% } %></td>
                 <td style="width: 15%; text-align: right;">HOJA N°:</td>
-                <td style="width: 25%; font-size: 18px; color: #b91c1c;"><%= reg.id %></td>
+                <td style="width: 25%; font-size: 18px; color: #b91c1c;"><%= String(reg.id).slice(0, 8).toUpperCase() %></td>
             </tr>
             <tr>
                 <td>ANILLADOR:</td>

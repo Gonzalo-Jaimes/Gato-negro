@@ -138,4 +138,6 @@ Al ejecutar la Tarea 3 (Despacho) con usuarios reales, los datos no aparecían n
 
 **Fallo hallado al verificar:** con la clave pública de Supabase, la tabla `config_codigos` quedaba bloqueada por RLS (error 42501), por lo que no se podían guardar las iniciales. Se añadió una política al paso 5 de la migración y, tras ejecutarla, las 4 filas (F, A, E, P) se guardan y leen bien.
 
-**No probado:** el formato de impresión del comprobante de anillador con una liquidación real (no se inventaron datos de pago) y el cambio de una inicial a otra letra, para no alterar la configuración real.
+**Ajustes al comprobante de anillador:** al revisarlo con 5 liquidaciones reales, las cuentas cuadraban (6.000 tabacos × $11 = $66.000), pero al reimprimir mostraba la fecha de hoy como fecha de liquidación y el número de hoja era un UUID de 36 caracteres. Ahora la hoja guarda `fecha_liquidacion` (migración `v3.5_fecha_liquidacion_anilladores.sql`; si la columna no existe se liquida igual) y el comprobante la muestra; las hojas anteriores a la migración muestran «No registrada» en lugar de una fecha falsa. El número de hoja se acorta a 8 caracteres.
+
+**No probado:** la vista de impresión (papel) del comprobante, la liquidación de una hoja nueva con la columna `fecha_liquidacion` creada y el cambio de una inicial a otra letra, para no alterar datos ni configuración reales.
