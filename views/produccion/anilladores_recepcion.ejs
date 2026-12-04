@@ -35,8 +35,9 @@
     
     // Tabacos recibidos hasta ahora en la semana
     const totalRecibido = (reg.lun_tabacos||0) + (reg.mar_tabacos||0) + (reg.mie_tabacos||0) + (reg.jue_tabacos||0) + (reg.vie_tabacos||0) + (reg.sab_tabacos||0);
-    // Para simplificar, la deuda que mostramos es la que está en la tabla empleados_anilladores
-    const pendiente = emp.deuda_tabacos; 
+    // La deuda de la tabla solo baja al liquidar; lo pendiente es esa deuda menos lo ya recibido (y la merma) en la hoja abierta
+    const pendiente = emp.deuda_tabacos - totalRecibido - (reg.merma_tabacos || 0);
+    const pendienteAnillos = Math.max(0, emp.deuda_anillos - totalRecibido - (reg.merma_anillos || 0));
 %>
 
 <div class="card tarjeta-anil" data-nombre="<%= emp.nombre.toLowerCase() %>" style="margin-bottom: 24px; padding: 0; overflow: hidden; border-left: 5px solid <%= pendiente <= 0 ? 'var(--success)' : 'var(--primary)' %>;">
@@ -46,13 +47,14 @@
         <div>
             <strong style="font-size: 15px; color: var(--text-main);">👤 <%= emp.nombre %></strong>
             <br>
-            <span class="badge-pendiente <%= pendiente <= 0 ? 'verde' : 'rojo' %>" style="margin-top: 4px;">
+            <span class="badge-pendiente <%= pendiente <= 0 ? 'verde' : 'rojo' %>" id="badge-anil-<%= emp.id %>"
+                  data-deuda="<%= emp.deuda_tabacos %>" data-deuda-anillos="<%= emp.deuda_anillos %>" style="margin-top: 4px;">
                 <%= pendiente <= 0 ? '✅ Tarea Completa' : '⏳ Pendiente: ' + pendiente.toLocaleString('es-CO') + ' tabs' %>
             </span>
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-            <span style="font-size: 12px; color: var(--danger); font-weight: bold; background: var(--danger-soft); padding: 4px 10px; border-radius: 6px;">
-                🔖 Deuda Anillos: <%= emp.deuda_anillos.toLocaleString('es-CO') %>
+            <span id="anillos-anil-<%= emp.id %>" style="font-size: 12px; color: var(--danger); font-weight: bold; background: var(--danger-soft); padding: 4px 10px; border-radius: 6px;">
+                🔖 Deuda Anillos: <%= pendienteAnillos.toLocaleString('es-CO') %>
             </span>
         </div>
     </div>
@@ -91,7 +93,7 @@
                         <div style="font-size: 9px; color: var(--text-muted); text-align: center; margin-bottom: 2px;">Tabacos</div>
                         <input type="number" name="<%= d.tKey %>" 
                                id="tab_<%= emp.id %>_<%= d.label.substring(0,3).toLowerCase() %>"
-                               class="inp-dia inp-tabacos"
+                               class="inp-dia inp-tabacos" data-emp="<%= emp.id %>"
                                value="<%= reg[d.tKey] || '' %>"
                                placeholder="0">
                     </div>
@@ -102,10 +104,10 @@
             <!-- COLUMNA MERMAS Y BOTONES -->
             <div>
                 <div style="font-size: 11px; font-weight: bold; color: var(--danger); margin-bottom: 4px;">❌ Merma Anillos</div>
-                <input type="number" name="merma_anillos" min="0" value="<%= reg.merma_anillos || '' %>" class="inp-dia" style="border-color: #fca5a5; background: #fef2f2;" placeholder="0">
+                <input type="number" name="merma_anillos" min="0" value="<%= reg.merma_anillos || '' %>" class="inp-dia inp-merma-anillos" data-emp="<%= emp.id %>" style="border-color: #fca5a5; background: #fef2f2;" placeholder="0">
 
                 <div style="font-size: 11px; font-weight: bold; color: var(--danger); margin-top: 6px; margin-bottom: 4px;">❌ Merma Tabacos</div>
-                <input type="number" name="merma_tabacos" min="0" value="<%= reg.merma_tabacos || '' %>" class="inp-dia" style="border-color: #fca5a5; background: #fef2f2;" placeholder="0">
+                <input type="number" name="merma_tabacos" min="0" value="<%= reg.merma_tabacos || '' %>" class="inp-dia inp-merma-tabacos" data-emp="<%= emp.id %>" style="border-color: #fca5a5; background: #fef2f2;" placeholder="0">
 
                 <div style="margin-top: 16px; display: flex; flex-direction: column; gap: 6px;">
                     <button type="submit" class="btn btn-primary btn-sm btn-guardar" style="width:100%;">💾 Guardar</button>
@@ -136,6 +138,31 @@
         });
     });
 
+    // ── Pendiente en vivo: deuda − tabacos recibidos − merma (igual que Fabriquines) ──
+    function recalcularPendiente(empId) {
+        const badge = document.getElementById('badge-anil-' + empId);
+        if (!badge) return;
+        const suma = sel => { let t = 0; document.querySelectorAll(sel + '[data-emp="' + empId + '"]').forEach(i => t += parseInt(i.value) || 0); return t; };
+        const recibidos = suma('.inp-tabacos');
+        const pendiente = (parseInt(badge.dataset.deuda) || 0) - recibidos - suma('.inp-merma-tabacos');
+        if (pendiente <= 0) {
+            badge.textContent = '✅ Tarea Completa';
+            badge.className = 'badge-pendiente verde';
+        } else {
+            badge.textContent = '⏳ Pendiente: ' + pendiente.toLocaleString('es-CO') + ' tabs';
+            badge.className = 'badge-pendiente rojo';
+        }
+        const anillos = document.getElementById('anillos-anil-' + empId);
+        if (anillos) {
+            const pa = Math.max(0, (parseInt(badge.dataset.deudaAnillos) || 0) - recibidos - suma('.inp-merma-anillos'));
+            anillos.textContent = '🔖 Deuda Anillos: ' + pa.toLocaleString('es-CO');
+        }
+    }
+    document.querySelectorAll('.inp-tabacos, .inp-merma-tabacos, .inp-merma-anillos').forEach(i =>
+        i.addEventListener('input', () => recalcularPendiente(i.dataset.emp)));
+    document.querySelectorAll('.inp-cestas').forEach(i =>
+        i.addEventListener('input', () => recalcularPendiente(i.getAttribute('data-regid'))));
+
     // ── Filtrado en tiempo real ──
     function filtrarTarjetas(inputId, selector) {
         const q = document.getElementById(inputId).value.toLowerCase().trim();
@@ -153,8 +180,8 @@
     }
 
     // ── Liquidar ──
-    function liquidarSemana(registroId) {
-        if (confirm("¿Liquidar la semana de este Anillador? Se actualizará la deuda y el inventario global.")) {
+    async function liquidarSemana(registroId) {
+        if (await UI.confirm({ titulo: 'Liquidar la semana', mensaje: 'Se actualizará la deuda del anillador y el inventario global.', confirmar: 'Sí, liquidar' })) {
             const form = document.createElement("form");
             form.method = "POST";
             form.action = "/anilladores/liquidar_semana/" + registroId;

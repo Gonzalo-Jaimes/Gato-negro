@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { supabase, bcrypt, mostrarAlerta, obtenerHoraColombia, registrarAuditoria } = require('../lib/shared');
 const { isAdmin, isAuth, quiereJSON } = require('../lib/middleware');
+const { ROLES, REGEX_INICIAL, REGEX_CODIGO, leerIniciales, siguienteCodigo, codigoEnUso } = require('../lib/empleados');
 
 // ---------------- LOGIN / LOGOUT ----------------
 
@@ -186,11 +187,6 @@ router.get('/cierre_diario', isAuth, async (req, res) => {
 // Guia viva del sistema de diseño (tokens y componentes), solo administracion.
 router.get('/guia_estilos', isAdmin, (req, res) => res.render('guia_estilos'));
 
-router.get('/empleados', isAdmin, async (req, res) => {
-    const { data: empleados } = await supabase.from('empleados_fabriquines').select('*').order('codigo');
-    const { data: prestamos } = await supabase.from('prestamos_fabriquines').select('*').eq('estado', 'activo');
-    res.render('admin/empleados', { empleados: empleados || [], prestamos: prestamos || [] });
-});
 
 // ---------------- CRUD USUARIOS ----------------
 
@@ -206,16 +202,12 @@ router.get('/eliminar_usuario/:id', isAdmin, async (req, res) => {
     res.redirect('/usuarios');
 });
 
-// ---------------- CRUD EMPLEADOS ----------------
-
-// ---------------- EMPLEADOS (fabriquines) ----------------
+// ---------------- EMPLEADOS (todos los roles) ----------------
 // Responden JSON cuando la petición lo pide (ui.js) y conservan la redirección clásica sin JavaScript.
+// Todo esto es solo para administradores (isAdmin): crear, editar códigos y cambiar las iniciales.
 
-// Mismas reglas que el formulario del navegador (views/admin/empleados.ejs); el servidor es la validación que cuenta.
-function validarEmpleado({ codigo, nombre, cedula }) {
+function validarEmpleado({ nombre, cedula }) {
     const campos = {};
-    if (!codigo) campos.codigo = 'Escribe el código del trabajador (ejemplo: F01).';
-    else if (!/^[A-Z]{1,3}\d{1,4}$/.test(codigo)) campos.codigo = 'El código lleva letras y luego números, sin espacios (ejemplo: F01 o AN12).';
     if (!nombre) campos.nombre = 'Escribe el nombre completo del trabajador.';
     else if (nombre.length < 3) campos.nombre = 'El nombre es muy corto: escribe al menos 3 letras.';
     else if (nombre.length > 80) campos.nombre = 'El nombre es muy largo: usa máximo 80 caracteres.';
@@ -225,48 +217,111 @@ function validarEmpleado({ codigo, nombre, cedula }) {
     return campos;
 }
 
+function fallo(req, res, status, mensaje, campos) {
+    if (quiereJSON(req)) return res.status(status).json({ ok: false, mensaje, campos });
+    return res.send(mostrarAlerta('No se pudo completar', mensaje, 'warning', '/empleados'));
+}
+
+async function listarTodos() {
+    const filas = [];
+    const faltantes = [];
+    for (const rol of Object.keys(ROLES)) {
+        const { data, error } = await supabase.from(ROLES[rol].tabla).select('*');
+        if (error) { faltantes.push(rol); continue; }
+        (data || []).forEach(e => filas.push({ id: e.id, rol, codigo: e.codigo || '', nombre: e.nombre, cedula: e.cedula || '' }));
+    }
+    filas.sort((a, b) => (a.rol === b.rol ? 0 : Object.keys(ROLES).indexOf(a.rol) - Object.keys(ROLES).indexOf(b.rol))
+        || String(a.codigo || '~').localeCompare(String(b.codigo || '~'), 'es', { numeric: true }) || a.nombre.localeCompare(b.nombre, 'es'));
+    return { filas, faltantes };
+}
+
+router.get('/empleados', isAdmin, async (req, res) => {
+    const { filas, faltantes } = await listarTodos();
+    const { iniciales, configurable } = await leerIniciales();
+    const { data: prestamos } = await supabase.from('prestamos_fabriquines').select('*').eq('estado', 'activo');
+    res.render('admin/empleados', { empleados: filas, roles: ROLES, iniciales, configurable, faltantes, prestamos: prestamos || [] });
+});
+
 router.get('/api/empleados', isAdmin, async (req, res) => {
-    const { data, error } = await supabase.from('empleados_fabriquines').select('id, codigo, nombre, cedula').order('codigo');
-    if (error) return res.status(500).json({ ok: false, mensaje: 'No se pudo consultar la lista de trabajadores.' });
-    res.json({ ok: true, empleados: data || [] });
+    const { filas } = await listarTodos();
+    res.json({ ok: true, empleados: filas });
 });
 
 router.post('/agregar_empleado', isAdmin, async (req, res) => {
     const json = quiereJSON(req);
+    const rol = String(req.body.rol || 'fabriquin');
+    if (!ROLES[rol]) return fallo(req, res, 422, 'Elige un rol válido.', { rol: 'Elige un rol válido.' });
     const datos = {
-        codigo: String(req.body.codigo || '').trim().toUpperCase(),
         nombre: String(req.body.nombre || '').trim().replace(/\s+/g, ' '),
         cedula: String(req.body.cedula || '').trim()
     };
     const campos = validarEmpleado(datos);
-    if (!Object.keys(campos).length) {
-        const { data: repetido } = await supabase.from('empleados_fabriquines').select('id').eq('codigo', datos.codigo).limit(1);
-        if (repetido && repetido.length) campos.codigo = `Ya existe un trabajador con el código ${datos.codigo}. Usa otro código.`;
+    const { iniciales } = await leerIniciales();
+    let codigo = String(req.body.codigo || '').trim().toUpperCase();
+    if (!codigo) codigo = await siguienteCodigo(rol, iniciales[rol]);
+    else if (!REGEX_CODIGO.test(codigo)) campos.codigo = 'El código lleva letras y luego números, sin espacios (ejemplo: F01 o AN12).';
+    if (!campos.codigo && await codigoEnUso(codigo)) campos.codigo = `Ya existe un trabajador con el código ${codigo}. Usa otro código.`;
+    if (Object.keys(campos).length) return fallo(req, res, 422, 'Revisa los datos marcados.', campos);
+
+    const fila = { ...datos, codigo };
+    if (rol === 'fabriquin') fila.deuda_tabacos = 0;
+    let { data, error } = await supabase.from(ROLES[rol].tabla).insert([fila]).select('*').single();
+    if (error && /codigo/i.test(error.message) && rol !== 'fabriquin') {
+        return fallo(req, res, 500, 'Falta ejecutar la migración v3.4_empleados_codigos.sql en Supabase (columna "codigo" ausente).');
     }
-    if (Object.keys(campos).length) {
-        if (json) return res.status(422).json({ ok: false, mensaje: 'Revisa los datos marcados.', campos });
-        return res.send(mostrarAlerta('Datos incompletos', Object.values(campos)[0], 'warning', '/empleados'));
-    }
-    const { data, error } = await supabase.from('empleados_fabriquines')
-        .insert([{ ...datos, deuda_tabacos: 0 }]).select('id, codigo, nombre, cedula').single();
-    if (error) {
-        if (json) return res.status(500).json({ ok: false, mensaje: 'No se pudo guardar en la base de datos. Inténtalo de nuevo.' });
-        return res.send(mostrarAlerta('No se pudo guardar', 'Inténtalo de nuevo en un momento.', 'error', '/empleados'));
-    }
-    if (json) return res.status(201).json({ ok: true, empleado: data });
+    if (error) { console.error('[agregar_empleado]', error.message); return fallo(req, res, 500, 'No se pudo guardar en la base de datos. Inténtalo de nuevo.'); }
+    registrarAuditoria(req, 'Empleados', 'EMPLEADO_CREADO', { detalle: `${ROLES[rol].etiqueta} ${codigo} - ${datos.nombre}` });
+    const emp = { id: data.id, rol, codigo: data.codigo, nombre: data.nombre, cedula: data.cedula };
+    if (json) return res.status(201).json({ ok: true, empleado: emp });
     res.redirect('/empleados');
 });
 
-router.post('/eliminar_empleado/:id', isAdmin, async (req, res) => {
+// Cambiar el código de un trabajador ya creado (solo admin).
+router.post('/empleados/:rol/:id/codigo', isAdmin, async (req, res) => {
+    const { rol, id } = req.params;
+    if (!ROLES[rol]) return fallo(req, res, 404, 'Rol no válido.');
+    const codigo = String(req.body.codigo || '').trim().toUpperCase();
+    if (!REGEX_CODIGO.test(codigo)) return fallo(req, res, 422, 'El código lleva letras y luego números, sin espacios (ejemplo: F01 o AN12).', { codigo: 'Formato inválido.' });
+    if (await codigoEnUso(codigo, { rol, id })) return fallo(req, res, 422, `Ya existe un trabajador con el código ${codigo}.`, { codigo: 'Código repetido.' });
+    const { error } = await supabase.from(ROLES[rol].tabla).update({ codigo }).eq('id', id);
+    if (error) { console.error('[codigo_empleado]', error.message); return fallo(req, res, 500, 'No se pudo cambiar el código. ¿Ya se ejecutó la migración v3.4?'); }
+    registrarAuditoria(req, 'Empleados', 'EMPLEADO_CODIGO', { detalle: `${ROLES[rol].etiqueta} #${id} → ${codigo}` });
+    if (quiereJSON(req)) return res.json({ ok: true, codigo });
+    res.redirect('/empleados');
+});
+
+// Cambiar la inicial de cada rol (solo admin). Afecta solo a los códigos que se creen de ahí en adelante.
+router.post('/empleados/iniciales', isAdmin, async (req, res) => {
+    const filas = [];
+    const campos = {};
+    for (const rol of Object.keys(ROLES)) {
+        const inicial = String(req.body[rol] || '').trim().toUpperCase();
+        if (!REGEX_INICIAL.test(inicial)) campos[rol] = 'Usa de 1 a 3 letras (ejemplo: F).';
+        filas.push({ rol, inicial });
+    }
+    if (Object.keys(campos).length) return fallo(req, res, 422, 'Revisa las iniciales marcadas.', campos);
+    const { error } = await supabase.from('config_codigos').upsert(filas, { onConflict: 'rol' });
+    if (error) { console.error('[iniciales]', error.message); return fallo(req, res, 500, 'No se pudieron guardar las iniciales. Falta ejecutar la migración v3.4_empleados_codigos.sql.'); }
+    registrarAuditoria(req, 'Empleados', 'EMPLEADO_INICIALES', { detalle: filas.map(f => `${f.rol}=${f.inicial}`).join(', ') });
+    if (quiereJSON(req)) return res.json({ ok: true });
+    res.redirect('/empleados');
+});
+
+async function eliminarEmpleado(req, res, rol, id) {
     const json = quiereJSON(req);
-    const { error } = await supabase.from('empleados_fabriquines').delete().eq('id', req.params.id);
+    const { error } = await supabase.from(ROLES[rol].tabla).delete().eq('id', id);
     if (error) {
-        if (json) return res.status(500).json({ ok: false, mensaje: 'No se pudo eliminar al trabajador. Inténtalo de nuevo.' });
-        return res.send(mostrarAlerta('No se pudo eliminar', 'Inténtalo de nuevo en un momento.', 'error', '/empleados'));
+        const msg = 'No se pudo eliminar: puede tener registros de producción asociados. Inténtalo de nuevo o conserva el historial.';
+        if (json) return res.status(500).json({ ok: false, mensaje: msg });
+        return res.send(mostrarAlerta('No se pudo eliminar', msg, 'error', '/empleados'));
     }
     if (json) return res.json({ ok: true });
     res.redirect('/empleados');
-});
+}
+router.post('/eliminar_empleado/:rol/:id', isAdmin, (req, res) => ROLES[req.params.rol] ? eliminarEmpleado(req, res, req.params.rol, req.params.id) : fallo(req, res, 404, 'Rol no válido.'));
+router.post('/eliminar_empleado/:id', isAdmin, (req, res) => eliminarEmpleado(req, res, 'fabriquin', req.params.id));
+
+
 
 // ---------------- PRÉSTAMOS FABRIQUINES ----------------
 

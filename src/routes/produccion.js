@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { supabase, mostrarAlerta, obtenerHoraColombia, registrarAuditoria } = require('../lib/shared');
 const { isAdmin, isAuth } = require('../lib/middleware');
+const { calcularLiquidacion, cestasPrestadasPorEmpleado } = require('../lib/liquidacion');
 
 // ---------------- DESPACHO DE TAREAS ----------------
 
@@ -73,7 +74,7 @@ router.post('/despachar_tarea', isAdmin, async (req, res) => {
 
     let despachoId = null;
     try {
-        const { data: dReg } = await supabase.from('despachos_registro').insert([{
+        const { data: dReg, error: errDesp } = await supabase.from('despachos_registro').insert([{
             empleado_id:   empleado.id,
             fecha:         tiempo.fecha,
             meta_tabacos:  fisicoEntregado,
@@ -90,29 +91,45 @@ router.post('/despachar_tarea', isAdmin, async (req, res) => {
             nuevo_prestamo: nuevo_prestamo,
             estado:        'pendiente'
         }]).select().single();
-        if (dReg) despachoId = dReg.id;
-    } catch(e) { console.log('Despacho no guardado en DB:', e.message); }
+        if (errDesp) throw errDesp;
+        despachoId = dReg.id;
+    } catch(e) {
+        console.error('[despachar_tarea] No se guardó el despacho:', e.message || e);
+        return res.send(mostrarAlerta('Despacho NO guardado', 'No se pudo registrar el despacho en la base de datos (' + (e.message || 'error desconocido') + '). No entregue el material hasta resolverlo.', 'error', '/despacho'));
+    }
 
-    res.render('produccion/hoja_despacho', {
-        empleado: { id: empleado.id, nombre: empleado.nombre, codigo: empleado.codigo },
-        despacho: {
-            id:           despachoId || empleado.id,
-            fecha_semana: `${tiempo.fecha} ${tiempo.hora}`,
-            meta_tabacos: nuevaMeta,
-            color_cesta:  colorCesta,
-            cestas_cant:  cestasCant,
-            capa_kg:      capaKgBase,
-            capote_kg:    capoteKgBase,
-            picadura_kg:  picaduraKgBase,
-            deuda_anterior: saldoEnCasa,
-            goma_uds:     goma_uds,
-            goma_num:     goma_num,
-            periodico_kg: periodico_kg,
-            notas: null
-        },
-        sacos: []
-    });
+    // Post/Redirect/Get: la hoja vive en una URL GET estable, asi recargar o volver atras no da 404.
+    res.redirect('/reimprimir_factura/' + despachoId + '?nuevo=1');
 });
+
+// Una URL POST abierta por GET (recarga, marcador, historial) vuelve a la pantalla de despacho.
+router.get('/despachar_tarea', isAdmin, (req, res) => res.redirect('/despacho'));
+
+// ---------------- KARDEX DE DESPACHOS ----------------
+// La salida de materia prima se registra cuando el material sale fisicamente de bodega
+// (entrega confirmada), no al emitir la orden. Descuenta inventario y deja la fila en el Kardex.
+async function registrarSalidaDespacho(empleado, despacho, kg, usuario) {
+    const tiempo = obtenerHoraColombia();
+    const items = [
+        { material: 'capa', kg: kg.capa },
+        { material: 'capote', kg: kg.capote },
+        { material: 'picadura bruta', kg: kg.picadura }
+    ];
+    for (const it of items) {
+        if (!(it.kg > 0)) continue;
+        const { data: inv } = await supabase.from('inventario').select('id, cantidad').eq('material', it.material).maybeSingle();
+        if (inv) {
+            const { error: eInv } = await supabase.from('inventario').update({ cantidad: parseFloat(inv.cantidad) - it.kg }).eq('id', inv.id);
+            if (eInv) throw eInv;
+        }
+        const { error: eMov } = await supabase.from('movimientos').insert([{
+            fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'SALIDA', material: it.material,
+            cantidad: parseFloat(it.kg.toFixed(2)), usuario: usuario || 'Admin',
+            descripcion: `Despacho Tarea [${despacho.meta_tabacos}] a ${empleado.codigo} - ${empleado.nombre} (Factura #${despacho.id})`
+        }]);
+        if (eMov) throw eMov;
+    }
+}
 
 // ---------------- RECEPCIÓN DIARIA ----------------
 
@@ -137,8 +154,12 @@ router.get('/recepcion_diaria', isAdmin, async (req, res) => {
         });
     } catch(e) {}
 
+    let cestasInfo = {};
+    try { cestasInfo = await cestasPrestadasPorEmpleado(supabase, empleadosActivos); } catch (e) { console.error('[recepcion_diaria] cestas:', e.message); }
+
     res.render('produccion/fabriquines_diario', { 
         empleados: empleadosActivos, 
+        cestasInfo,
         registros: registros || [], 
         prestamos: prestamosActivos,
         successMsg: req.query.ok || null,
@@ -173,6 +194,22 @@ router.post('/recepcion_diaria_guardar', isAdmin, async (req, res) => {
     const newExtra = parseInt(req.body.extra_tabacos) || 0;
     const newRecorte = parseFloat(req.body.recorte_kg) || 0;
     const newVena = parseFloat(req.body.vena_kg) || 0;
+
+    // Abono a préstamo escrito en la tarjeta: antes se enviaba pero ninguna ruta lo procesaba
+    const abonoPedido = parseInt(req.body.abono_prestamo) || 0;
+    if (abonoPedido > 0 && req.body.prestamo_id) {
+        const { data: prest } = await supabase.from('prestamos_fabriquines')
+            .select('id, saldo_pendiente').eq('id', req.body.prestamo_id).eq('empleado_id', empId).eq('estado', 'activo').maybeSingle();
+        if (prest) {
+            const saldo = parseFloat(prest.saldo_pendiente) || 0;
+            const monto = Math.min(abonoPedido, saldo);
+            const nuevoSaldo = Math.max(0, saldo - monto);
+            const { error: eP } = await supabase.from('prestamos_fabriquines').update({ saldo_pendiente: nuevoSaldo, estado: nuevoSaldo === 0 ? 'pagado' : 'activo' }).eq('id', prest.id);
+            if (eP) return res.send(mostrarAlerta('Abono NO registrado', 'No se pudo actualizar el préstamo: ' + eP.message, 'error', '/recepcion_diaria'));
+            const { error: eA } = await supabase.from('abonos_prestamo').insert([{ prestamo_id: prest.id, empleado_id: parseInt(empId), monto_abono: monto, fecha_abono: tiempo.fecha, semana_ref: 'recepcion diaria', tipo: 'abono', nota: 'Abono en recepción diaria' }]);
+            if (eA) return res.send(mostrarAlerta('Abono NO registrado', 'El préstamo se actualizó pero no quedó el historial: ' + eA.message, 'error', '/recepcion_diaria'));
+        }
+    }
 
     let oldTab = 0, oldCest = 0, oldExt = 0, oldRec = 0, oldVen = 0;
     if (regId && regId !== '') {
@@ -249,6 +286,19 @@ router.get('/entregas_historicas', isAdmin, async (req, res) => {
     res.render('produccion/historial_entregas', { entregas: entregas || [] });
 });
 
+router.get('/despachos_historicos', isAdmin, async (req, res) => {
+    const { data: despachos, error } = await supabase.from('despachos_registro')
+        .select('*').order('id', { ascending: false }).limit(500);
+    if (error) console.error('[despachos_historicos]', error.message);
+    const ids = [...new Set((despachos || []).map(d => d.empleado_id))];
+    const mapa = {};
+    if (ids.length) {
+        const { data: emps } = await supabase.from('empleados_fabriquines').select('id, codigo, nombre').in('id', ids);
+        (emps || []).forEach(e => { mapa[e.id] = e; });
+    }
+    res.render('produccion/historial_despachos', { despachos: despachos || [], empleados: mapa, errorDB: error ? error.message : null });
+});
+
 // ---------------- ÁREA DE EMPAQUE (RESTAURADA) ----------------
 
 // La vista empaque_recepcion espera empleados/registros que arma empacadores.js en /empacadores/recepcion.
@@ -316,7 +366,7 @@ router.get('/reimprimir_factura/:id', isAdmin, async (req, res) => {
         const emp = d.empleados_fabriquines || {};
         res.render('produccion/hoja_despacho', {
             empleado: { id: d.empleado_id, nombre: emp.nombre || '—', codigo: emp.codigo || '—' },
-            despacho: { id: d.id, fecha_semana: d.fecha, meta_tabacos: d.meta_tabacos, color_cesta: d.color_cesta,
+            despacho: { id: d.id, fecha_semana: d.fecha, meta_tabacos: (parseInt(d.meta_tabacos) || 0) + (parseInt(d.deuda_anterior) || 0), color_cesta: d.color_cesta,
                 cestas_cant: d.cestas_cant, capa_kg: d.capa_kg, capote_kg: d.capote_kg, picadura_kg: d.picadura_kg,
                 deuda_anterior: d.deuda_anterior, goma_uds: d.goma_uds, goma_num: d.goma_num,
                 periodico_kg: d.periodico_kg, notas: null },
@@ -384,17 +434,29 @@ router.get('/historial_prestamo/:empleado_id', isAdmin, async (req, res) => {
 router.post('/liquidar_semana/:id', isAdmin, async (req, res) => {
     const regId = req.params.id;
     const { data: reg } = await supabase.from('recepcion_diaria').select('*, empleados_fabriquines(*)').eq('id', regId).single();
-    if (!reg || reg.estado === 'liquidado') return res.send(mostrarAlerta('Error', 'Hoja no encontrada o ya liquidada.', 'error'));
+    if (!reg || ['liquidado', 'pagado_y_archivado'].includes(reg.estado)) return res.send(mostrarAlerta('No se puede liquidar', 'La hoja no existe o ya fue liquidada.', 'error', '/recepcion_diaria'));
     const emp = reg.empleados_fabriquines;
-    const total_tabacos = reg.lun_tabacos + reg.mar_tabacos + reg.mie_tabacos + reg.jue_tabacos + reg.vie_tabacos + reg.sab_tabacos;
-    const VALOR_TABACO = 85, VALOR_RECORTE = 6500, VALOR_VENA = 3500, VALOR_EXTRA = 230;
-    const total_ganado = (total_tabacos * VALOR_TABACO) + (reg.recorte_kg * VALOR_RECORTE) + (reg.vena_kg * VALOR_VENA) + (reg.extra_tabacos * VALOR_EXTRA);
+    const liq = await calcularLiquidacion(supabase, reg);
+    const extras = (parseFloat(reg.recorte_kg) || 0) + (parseFloat(reg.vena_kg) || 0) + (parseInt(reg.extra_tabacos) || 0);
+    if (liq.total_tabacos <= 0 && extras <= 0) {
+        return res.send(mostrarAlerta('Hoja vacía', 'No hay tabacos, recorte, vena ni extras guardados. Guarde la producción antes de liquidar.', 'warning', '/recepcion_diaria'));
+    }
     const tiempo = obtenerHoraColombia();
-    await supabase.from('recepcion_diaria').update({ estado: 'liquidado', total_ganado }).eq('id', regId);
-    let nueva_deuda = Math.max(0, emp.deuda_tabacos - total_tabacos);
-    await supabase.from('empleados_fabriquines').update({ deuda_tabacos: nueva_deuda }).eq('id', emp.id);
-    await supabase.from('produccion_fabriquines').insert([{ fecha: tiempo.fecha, usuario: emp.nombre, cantidad_producida: total_tabacos, precio_por_unidad: VALOR_TABACO, total_ganado, estado: 'PAGADO' }]);
-    res.redirect('/nomina');
+    try {
+        // total_ganado = lo que se paga (neto de abonos), igual al comprobante y a la lista de Nómina
+        const { error: e1 } = await supabase.from('recepcion_diaria').update({ estado: 'liquidado', total_ganado: liq.total_neto }).eq('id', regId);
+        if (e1) throw e1;
+        const nueva_deuda = Math.max(0, (parseInt(emp.deuda_tabacos) || 0) - liq.total_tabacos);
+        const { error: e2 } = await supabase.from('empleados_fabriquines').update({ deuda_tabacos: nueva_deuda }).eq('id', emp.id);
+        if (e2) throw e2;
+        const { error: e3 } = await supabase.from('produccion_fabriquines').insert([{ fecha: tiempo.fecha, usuario: emp.nombre, cantidad_producida: liq.total_tabacos, precio_por_unidad: liq.valor_tabaco, total_ganado: liq.total_neto, estado: 'PAGADO' }]);
+        if (e3) console.error('[liquidar_semana] produccion_fabriquines:', e3.message);
+    } catch (e) {
+        console.error('[liquidar_semana]', e.message || e);
+        return res.send(mostrarAlerta('Liquidación NO completada', 'No se pudo guardar: ' + (e.message || 'error desconocido') + '. Revise la hoja antes de repetir.', 'error', '/recepcion_diaria'));
+    }
+    // Post/Redirect/Get: se abre el comprobante de liquidación en esta misma pestaña
+    res.redirect('/imprimir_nomina_v18/' + regId + '?liquidado=1');
 });
 
 // ---------------- PEDIDOS ----------------
@@ -502,6 +564,7 @@ router.post('/entregar_sacos', isAdmin, async (req, res) => {
             deuda_tabacos: (parseInt(empleado.deuda_tabacos) || 0) + despacho.meta_tabacos
         }).eq('id', empleado_id);
         await supabase.from('despachos_registro').update({ estado: 'entregado', capa_kg: capaKgReal, capote_kg: capoteKgReal, picadura_kg: totalPicaduraKg }).eq('id', despacho.id);
+        await registrarSalidaDespacho(empleado, despacho, { capa: capaKgReal, capote: capoteKgReal, picadura: totalPicaduraKg }, req.session.usuario);
         await registrarAuditoria(req, 'BODEGA', 'ENTREGA DE MATERIAL', { fabriquin: empleado.nombre, factura_id: despacho.id });
         return res.json({ ok: true, msg: 'Entrega completada.' });
     } catch(e) { return res.json({ ok: false, msg: e.message }); }
@@ -527,6 +590,7 @@ router.post('/confirmar_entrega_bodega', isAdmin, async (req, res) => {
         await supabase.from('empleados_fabriquines').update({ deuda_tabacos: (parseInt(empleado.deuda_tabacos) || 0) + despacho.meta_tabacos }).eq('id', empleado.id);
         await supabase.from('recepcion_diaria').insert([{ empleado_id, usuario: empleado.codigo, fecha_registro: tiempo.fecha, estado: 'pendiente' }]);
         await supabase.from('despachos_registro').update({ estado: 'entregado', capa_kg: capaKg, capote_kg: capoteKg, picadura_kg: totalPicaduraKg }).eq('id', despacho_id);
+        await registrarSalidaDespacho(empleado, despacho, { capa: capaKg, capote: capoteKg, picadura: totalPicaduraKg }, req.session.usuario);
         return res.send(mostrarAlerta('Material Entregado', `Salida registrada para ${empleado.nombre}.`, 'success', '/facturas'));
     } catch(e) { return res.send(mostrarAlerta('Error', 'No se pudo procesar.', 'error')); }
 });

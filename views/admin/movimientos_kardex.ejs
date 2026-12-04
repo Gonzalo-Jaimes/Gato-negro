@@ -12,9 +12,9 @@
     .kdx-alerta { margin-bottom: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--danger-soft); border: 1px solid var(--danger); }
 </style>
 
-<div class="kdx-grid">
+<div data-pestanas="kardex">
 
-    <section class="card" style="border-top: 4px solid var(--success);" aria-labelledby="h-ingreso">
+    <section class="card" data-pestana="Ingresar material" data-icono="➕" style="border-top: 4px solid var(--success); max-width: 640px; padding: var(--space-5);" aria-labelledby="h-ingreso">
         <h2 id="h-ingreso" style="color: var(--success);">➕ Ingresar material</h2>
         <form action="/agregar_inventario" method="POST" id="form-ingreso" novalidate>
             <div class="kdx-alerta field-error" data-form-alerta role="alert" hidden></div>
@@ -104,7 +104,7 @@
         }
     </script>
 
-    <section class="card" style="border-top: 4px solid var(--danger);" aria-labelledby="h-retiro">
+    <section class="card" data-pestana="Retirar material" data-icono="➖" style="border-top: 4px solid var(--danger); max-width: 640px; padding: var(--space-5);" aria-labelledby="h-retiro">
         <h2 id="h-retiro" style="color: var(--danger);">➖ Retirar material</h2>
         <form action="/restar_inventario" method="POST" id="form-retiro" novalidate>
             <div class="kdx-alerta field-error" data-form-alerta role="alert" hidden></div>
@@ -131,7 +131,7 @@
         </form>
     </section>
 
-    <section class="card" style="border-top: 4px solid var(--info);" aria-labelledby="h-venta">
+    <section class="card" data-pestana="Registrar venta" data-icono="💰" style="border-top: 4px solid var(--info); max-width: 640px; padding: var(--space-5);" aria-labelledby="h-venta">
         <h2 id="h-venta" style="color: var(--info);">💰 Registrar venta</h2>
         <form action="/registrar_venta" method="POST" id="form-venta" novalidate>
             <div class="kdx-alerta field-error" data-form-alerta role="alert" hidden></div>
@@ -158,7 +158,6 @@
             <button type="submit" class="btn btn-block" style="--btn-bg: var(--info); --btn-bg-hover: #2F5470; --btn-fg: #FFFFFF;">Confirmar venta</button>
         </form>
     </section>
-</div>
 
 <script>
 /* Validación con mensajes específicos; si todo es válido, el formulario se envía como siempre. */
@@ -192,7 +191,8 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 
-<div class="emp-cab" style="display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; border-bottom: 2px solid var(--border-color); padding-bottom: var(--space-3); margin: var(--space-8) 0 var(--space-4);">
+<section data-pestana="Kardex (historial)" data-icono="📅">
+<div class="emp-cab" style="display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; border-bottom: 2px solid var(--border-color); padding-bottom: var(--space-3); margin: 0 0 var(--space-4);">
     <h2 id="h-kardex" style="color: var(--text-main);">📅 Kardex interactivo (historial de movimientos)</h2>
     <button type="button" class="btn btn-ghost btn-sm" id="kdx-actualizar">↻ Actualizar</button>
 </div>
@@ -213,6 +213,7 @@ document.addEventListener('DOMContentLoaded', function () {
            let unidad = '';
            if (/capa|capote|picadura|tripa|material|vena|recorte/.test(mat)) unidad = ' Kg';
            else if (/cesta|saca|caja/.test(mat)) unidad = ' Uds';
+           const esDinero = /^dinero/.test(mat);
            const entrada = m.tipo_movimiento === 'ENTRADA';
            const signed = (entrada ? 1 : -1) * (parseFloat(m.cantidad) || 0);
     %>
@@ -221,7 +222,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 <strong style="font-size: var(--text-sm);"><%= m.fecha %></strong><br><span style="color: var(--text-muted); font-size: var(--text-xs);"><%= m.hora %></span>
             </td>
             <td data-label="Movimiento" data-valor="<%= signed %>">
-                <span class="badge <%= entrada ? 'badge-success' : 'badge-danger' %>"><%= entrada ? '+' : '−' %> <%= m.cantidad %><%= unidad %></span>
+                <span class="badge <%= entrada ? 'badge-success' : 'badge-danger' %>"><%= entrada ? '+' : '−' %> <%= esDinero ? '$' + (parseFloat(m.cantidad) || 0).toLocaleString('es-CO') + ' COP' : m.cantidad + unidad %></span>
                 <span class="sr-only"><%= entrada ? 'Entrada' : 'Salida' %></span>
             </td>
             <td data-label="Material" style="text-transform: capitalize; font-weight: var(--weight-semibold);"><%= m.material %></td>
@@ -231,6 +232,8 @@ document.addEventListener('DOMContentLoaded', function () {
     <% }); %>
     </tbody>
 </table>
+</section>
+</div>
 
 <script>
 /* ui.js se carga con defer: se espera a DOMContentLoaded para usar UI */

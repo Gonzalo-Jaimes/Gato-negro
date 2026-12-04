@@ -3,6 +3,8 @@
 <h1>👥 Gestión de Usuarios</h1>
 <hr>
 
+<div data-pestanas="usuarios">
+<section data-pestana="Crear usuario" data-icono="✚">
 <h2>Crear nuevo usuario</h2>
 <form action="/agregar_usuario" method="POST" class="card" style="margin-bottom: 25px; display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 10px; align-items: end;">
     <div>
@@ -26,9 +28,9 @@
     </div>
     <button type="submit" class="btn" style="background: var(--success); color: black; font-weight: bold; padding: 12px 25px;">Crear</button>
 </form>
+</section>
 
-<hr>
-
+<section data-pestana="Usuarios registrados" data-icono="📋">
 <h2>Usuarios registrados</h2>
 <table>
     <tr>
@@ -54,5 +56,7 @@
     </tr>
     <% }); %>
 </table>
+</section>
+</div>
 
 <%- include('../partials/footer') %>

@@ -581,3 +581,11 @@ html.dark-mode .btn-secondary { --btn-bg: #8A6A3A; --btn-bg-hover: #9C7B48; --bt
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ---------- Pestañas (data-pestanas, ver ui.js) ---------- */
+.tabs-lista { display: flex; gap: var(--space-2, 8px); flex-wrap: wrap; border-bottom: 1px solid var(--border-color, rgba(128,128,128,.35)); margin-bottom: var(--space-5, 20px); }
+.tabs-tab { appearance: none; background: transparent; border: 1px solid transparent; border-bottom: 0; padding: var(--space-3, 12px) var(--space-5, 20px); border-radius: var(--radius-sm, 6px) var(--radius-sm, 6px) 0 0; color: var(--text-muted); font: inherit; font-weight: 600; cursor: pointer; margin-bottom: -1px; }
+.tabs-tab:hover { color: var(--text-main, inherit); }
+.tabs-tab[aria-selected="true"] { color: var(--text-main, inherit); border-color: var(--border-color, rgba(128,128,128,.35)); background: var(--bg-card, transparent); box-shadow: inset 0 3px 0 var(--primary, currentColor); }
+.tabs-tab:focus-visible { outline: 2px solid var(--primary, currentColor); outline-offset: 2px; }
+[data-pestana][hidden] { display: none !important; }

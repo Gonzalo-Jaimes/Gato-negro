@@ -75,7 +75,9 @@
 <!-- ========================================================================= -->
 <!-- 1. BANDEJA DE SOLICITUDES DE CORRECTIVO (SOLICITADO / APROBADO)           -->
 <!-- ========================================================================= -->
+<div data-pestanas="mantenimiento">
 <% if (solicitudesActivas.length > 0) { %>
+<section data-pestana="Solicitudes de correctivo" data-icono="🚨">
 <div class="card" style="border-left: 5px solid #ea580c; margin-bottom: 28px;">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
         <h2 style="margin: 0; font-size: 1.2rem;">🚨 Solicitudes de Mantenimiento Correctivo (<%= solicitudesActivas.length %>)</h2>
@@ -130,11 +132,13 @@
         <% }); %>
     </table>
 </div>
+</section>
 <% } %>
 
 <!-- ========================================================================= -->
 <!-- 2. BANDEJA DE TAREAS ASIGNADAS / PENDIENTES ('NO REALIZADO')               -->
 <!-- ========================================================================= -->
+<section data-pestana="Tareas pendientes" data-icono="📌">
 <div class="card" style="border-left: 5px solid var(--warning); margin-bottom: 28px;">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
         <h2 style="margin: 0; font-size: 1.2rem;">📌 <%= esAdmin ? 'Tareas de Mantenimiento Asignadas / Pendientes' : 'Mis Tareas Pendientes Asignadas' %> (<%= tareasPendientes.length %>)</h2>
@@ -182,6 +186,9 @@
 <!-- ========================================================================= -->
 <!-- 3. FORMULARIO PRINCIPAL (CREAR ORDEN / ASIGNAR TAREA / SOLICITAR CORRECTIVO) -->
 <!-- ========================================================================= -->
+</section>
+
+<section data-pestana="<%= esAdmin ? 'Generar orden / asignar tarea' : 'Registrar o solicitar' %>" data-icono="✚">
 <h2><%= esAdmin ? 'Generar Orden de Trabajo o Asignar Tarea a Mecánico' : 'Registrar Mantenimiento o Solicitar Correctivo' %></h2>
 <form action="/registrar_mantenimiento" method="POST" class="card" style="border-left: 5px solid var(--primary); display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 30px;">
     
@@ -264,12 +271,12 @@
         </button>
     </div>
 </form>
-
-<hr>
+</section>
 
 <!-- ========================================================================= -->
 <!-- 4. HISTORIAL GENERAL DE ÓRDENES DE TRABAJO                                -->
 <!-- ========================================================================= -->
+<section data-pestana="Historial de órdenes" data-icono="📋">
 <h2>Historial de Órdenes de Trabajo</h2>
 
 <div class="card" style="margin-bottom: 20px; display: flex; align-items: center; gap: 15px;">
@@ -319,6 +326,8 @@
     </tr>
     <% }); %>
 </table>
+</section>
+</div>
 
 <!-- ========================================================================= -->
 <!-- MODAL 1: COMPLETAR TAREA O REGISTRAR EJECUCIÓN DE CORRECTIVO APROBADO     -->

@@ -24,10 +24,10 @@
                        style="width:100%; padding:8px; border:2px solid var(--success); border-radius:6px; font-size:14px; box-sizing:border-box;">
                 <div id="dd_env" style="display:none; background:#1e1e1e; border:1px solid var(--success); border-radius:6px; max-height:180px; overflow-y:auto; position:relative; z-index:100;">
                     <% empleados.forEach(emp => { %>
-                    <div class="env-op" data-id="<%= emp.id %>" data-texto="<%= emp.codigo %> - <%= emp.nombre %>"
+                    <div class="env-op" data-id="<%= emp.id %>" data-texto="<%= emp.codigo ? emp.codigo + ' - ' : '' %><%= emp.nombre %>"
                          onclick="selEnv(this)"
                          style="padding:8px 12px; cursor:pointer; color:#eee; border-bottom:1px solid #333; font-size:14px;">
-                        <strong><%= emp.codigo %></strong> – <%= emp.nombre %>
+                        <% if (emp.codigo) { %><strong><%= emp.codigo %></strong> – <% } %><%= emp.nombre %>
                     </div>
                     <% }) %>
                 </div>

@@ -11,41 +11,72 @@
 
     <!-- PANEL PRINCIPAL DE PAGOS -->
     <div>
-        <h3 style="color: var(--text-main); margin-top: 0;">📄 Nómina Pendiente a Pagar (Semana)</h3>
+        <h3 style="color: var(--text-main); margin-top: 0;">📄 Liquidaciones de nómina</h3>
+        <p style="margin: 0 0 10px; color: var(--text-muted); font-size: 13px;">Aquí quedan todas las liquidaciones, pendientes y pagadas. Pagar no las borra.</p>
+
+        <div class="card" style="padding: 12px 16px; margin-bottom: 12px; display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end;">
+            <div>
+                <label for="f-tipo" style="font-size: 12px; font-weight: bold; display: block;">Tipo de trabajador</label>
+                <select id="f-tipo">
+                    <option value="">Todos</option>
+                    <option value="fabriquin">Fabriquines</option>
+                    <option value="anillador">Anilladores</option>
+                </select>
+            </div>
+            <div>
+                <label for="f-estado" style="font-size: 12px; font-weight: bold; display: block;">Estado</label>
+                <select id="f-estado">
+                    <option value="">Todos</option>
+                    <option value="pendiente">Pendiente de pago</option>
+                    <option value="pagado">Pagado</option>
+                </select>
+            </div>
+            <div>
+                <label for="f-desde" style="font-size: 12px; font-weight: bold; display: block;">Desde</label>
+                <input type="date" id="f-desde">
+            </div>
+            <div>
+                <label for="f-hasta" style="font-size: 12px; font-weight: bold; display: block;">Hasta</label>
+                <input type="date" id="f-hasta">
+            </div>
+            <button type="button" class="btn" id="f-limpiar" style="padding: 8px 14px; font-size: 0.85rem;">Limpiar</button>
+            <div id="f-resumen" style="margin-left: auto; font-size: 13px; color: var(--text-muted);"></div>
+        </div>
+
         <div class="card" style="padding: 0; overflow: hidden;">
-            <table>
+            <table id="tabla-liquidaciones">
                 <thead>
                     <tr>
-                        <th>Planilla Semana</th>
-                        <th>Fabriquín Asignado</th>
-                        <th style="background: rgba(16, 185, 129, 0.1); color: var(--success);">Monto a PAGAR ($)</th>
-                        <th>Cierre Contable</th>
+                        <th>Semana</th>
+                        <th>Tipo</th>
+                        <th>Trabajador</th>
+                        <th style="background: rgba(16, 185, 129, 0.1); color: var(--success);">Monto ($)</th>
+                        <th>Estado</th>
+                        <th>Acciones</th>
                     </tr>
                 </thead>
                 <tbody>
-                    <% if (cierres_pendientes.length === 0) { %>
-                        <tr><td colspan="4" style="padding: 20px; color: var(--text-muted);">No hay cierres semanales pendientes de revisión.</td></tr>
-                    <% } else { %>
-                        <% cierres_pendientes.forEach(c => { %>
-                            <tr>
-                                <td style="padding: 15px; color: var(--text-muted); font-weight: bold;"><%= c.semana_inicio %></td>
-                                <td style="padding: 15px; font-weight: bold; text-transform: capitalize; color: var(--text-main);"><%= c.empleados_fabriquines ? c.empleados_fabriquines.codigo + ' - ' + c.empleados_fabriquines.nombre : 'S/N' %></td>
-                                <td style="padding: 15px; font-size: 18px; font-weight: bold; color: var(--primary);">
-                                    $<%= c.total_ganado ? c.total_ganado.toLocaleString('es-CO') : 0 %> COP
-                                </td>
-                                <td style="padding: 15px; display: flex; gap: 10px; justify-content: center;">
-                                    <a href="/imprimir_nomina_v18/<%= c.id %>" target="_blank" class="btn" style="padding: 8px 15px; font-size: 0.85rem; text-decoration: none;">
-                                        📄 PDF
-                                    </a>
-                                    <form action="/archivar_cierre_v18/<%= c.id %>" method="POST" style="margin: 0;" data-confirm="Se registrará el pago y la nómina quedará archivada. Confírmalo solo si ya entregaste el dinero." data-confirm-titulo="¿Marcar la nómina como pagada?" data-confirm-ok="Sí, ya pagué">
-                                        <button type="submit" class="btn" style="padding: 8px 15px; font-size: 0.85rem; background: var(--primary); color: black;">
-                                            ✅ Pagar
-                                        </button>
-                                    </form>
-                                </td>
-                            </tr>
-                        <% }) %>
-                    <% } %>
+                    <% liquidaciones.forEach(l => { %>
+                        <tr class="fila-liq" data-tipo="<%= l.tipo %>" data-estado="<%= l.pagado ? 'pagado' : 'pendiente' %>" data-fecha="<%= l.fecha %>" data-total="<%= l.total %>">
+                            <td style="padding: 12px; color: var(--text-muted); font-weight: bold;"><%= l.fecha %></td>
+                            <td style="padding: 12px;"><%= l.tipo === 'anillador' ? '💍 Anillador' : '🧵 Fabriquín' %></td>
+                            <td style="padding: 12px; font-weight: bold; text-transform: capitalize; color: var(--text-main);"><%= l.nombre %></td>
+                            <td style="padding: 12px; font-size: 16px; font-weight: bold; color: var(--primary);">$<%= l.total.toLocaleString('es-CO') %> COP</td>
+                            <td style="padding: 12px;">
+                                <% if (l.pagado) { %><span style="color: var(--success); font-weight: bold;">✅ Pagado</span>
+                                <% } else { %><span style="color: var(--warning, #b45309); font-weight: bold;">⏳ Pendiente</span><% } %>
+                            </td>
+                            <td style="padding: 12px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
+                                <a href="<%= l.urlComprobante %>" target="_blank" class="btn" style="padding: 8px 15px; font-size: 0.85rem; text-decoration: none;">📄 PDF</a>
+                                <% if (!l.pagado) { %>
+                                <form action="<%= l.urlPagar %>" method="POST" style="margin: 0;" data-confirm="Se registrará el pago y saldrá como salida de dinero en el Kardex. Confírmalo solo si ya entregaste el dinero." data-confirm-titulo="¿Marcar la nómina como pagada?" data-confirm-ok="Sí, ya pagué">
+                                    <button type="submit" class="btn" style="padding: 8px 15px; font-size: 0.85rem; background: var(--primary); color: black;">✅ Pagar</button>
+                                </form>
+                                <% } %>
+                            </td>
+                        </tr>
+                    <% }) %>
+                    <tr id="liq-vacio" style="display: none;"><td colspan="6" style="padding: 20px; color: var(--text-muted);">No hay liquidaciones para estos filtros.</td></tr>
                 </tbody>
             </table>
         </div>
@@ -133,6 +164,28 @@
 </div>
 
 <script>
+    // ── Filtros del historial de liquidaciones ──
+    (function () {
+        const ids = ['f-tipo', 'f-estado', 'f-desde', 'f-hasta'];
+        const el = id => document.getElementById(id);
+        function filtrar() {
+            const tipo = el('f-tipo').value, estado = el('f-estado').value, desde = el('f-desde').value, hasta = el('f-hasta').value;
+            let visibles = 0, suma = 0;
+            document.querySelectorAll('.fila-liq').forEach(tr => {
+                const f = tr.dataset.fecha || '';
+                const ok = (!tipo || tr.dataset.tipo === tipo) && (!estado || tr.dataset.estado === estado)
+                    && (!desde || f >= desde) && (!hasta || f <= hasta);
+                tr.style.display = ok ? '' : 'none';
+                if (ok) { visibles++; suma += parseFloat(tr.dataset.total) || 0; }
+            });
+            el('liq-vacio').style.display = visibles === 0 ? '' : 'none';
+            el('f-resumen').textContent = visibles + ' liquidaciones · $' + suma.toLocaleString('es-CO');
+        }
+        ids.forEach(id => el(id).addEventListener('input', filtrar));
+        el('f-limpiar').addEventListener('click', () => { ids.forEach(id => el(id).value = ''); filtrar(); });
+        filtrar();
+    })();
+
     function mostrarDropdownEmpleados() { 
         document.getElementById('empleados_dropdown').style.display = 'block'; 
     }

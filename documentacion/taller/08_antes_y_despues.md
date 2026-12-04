@@ -82,3 +82,62 @@ Las imágenes «antes» son capturas reales del **commit original `a24fbc5`** (a
 | 3 · Despacho | 2, 3, 4, 18 | Resueltos en lo medido; 1 hallazgo de estilo inline sin tocar |
 | 4 · Kardex | 8 (parcial), 9 (parcial), 10 | Resueltos en lo medido; falta el atributo `integrity` de `chart.js` |
 | 5 · Bodega | 1 (parcial), 13 (parcial) | **Parcial**: 11 y 12 abiertos |
+
+## Defecto funcional hallado en las pruebas con usuarios · el despacho no dejaba rastro
+
+Al ejecutar la Tarea 3 (Despacho) con usuarios reales, los datos no aparecían ni en el Kardex ni en el historial de entregas.
+
+| Campo | Registro |
+|---|---|
+| **Causa** | (1) `POST /despachar_tarea` solo creaba una orden `pendiente` en `despachos_registro`; la salida de capa, capote y picadura no se escribía en `movimientos` en ningún paso del flujo, ni siquiera al confirmar la entrega en Bodega. (2) `/entregas_historicas` lee `recepcion_diaria` (devoluciones), no los despachos. (3) El insert ignoraba el campo `error` que devuelve Supabase, así que un fallo de guardado se mostraba como éxito. |
+| **Cambio en código** | `src/routes/produccion.js`: el insert ahora valida el error y, si falla, muestra alerta y no emite la hoja; nueva función `registrarSalidaDespacho` que, al confirmar la entrega (`/entregar_sacos` y `/confirmar_entrega_bodega`), descuenta `inventario` y escribe una fila SALIDA por material en el Kardex; nueva pantalla `/despachos_historicos` (`views/produccion/historial_despachos.ejs`) con búsqueda y estado pendiente/entregado, enlazada en el menú. |
+| **Decisión de diseño** | La salida se registra al **entregar** el material (cuando sale físicamente), como definió la versión 2.9.0 al separar factura y entrega; el despacho solo emite la orden. |
+| **Verificación** | Prueba del helper con base simulada (3 filas de Kardex y 3 descuentos de inventario) y render de la vista. Falta la prueba de extremo a extremo con sesión de administrador. |
+
+| Campo | Registro (selector de fabriquín en Despacho) |
+|---|---|
+| **Problema** | Al elegir un fabriquín de la lista con el ratón, la selección no quedaba guardada: el campo se quedaba vacío y `empleado_id` sin valor. Al hacer clic en una opción, el campo de texto perdía el foco y su `onblur` cerraba la lista 200 ms antes de que llegara el clic. |
+| **Cambio en código** | `views/produccion/despacho.ejs`: las opciones y el contenedor evitan quitar el foco al campo (`mousedown` con `preventDefault`), y si el texto cambia después de elegir, se invalida la selección previa para no despachar a otra persona. |
+| **Verificación** | Con ratón: antes `empleado_id` vacío; después `empleado_id = 3` y texto «F06 - ELVIRA LOPEZ». Prueba completa en la base real con F64: despacho HD-000018, entrega en Bodega con una saca de 7 kg, 3 filas SALIDA en el Kardex (capa 1, capote 1,8, picadura 7), inventario descontado, deuda +1000, despacho «Entregado» en el historial. Todos los datos de prueba se revirtieron. |
+
+| Campo | Registro (registrar el despacho: 404 y «no se guarda») |
+|---|---|
+| **Problema** | El formulario usaba `target="_blank"` y una redirección a los 2 s. Si el navegador bloquea o no abre la ventana nueva, el POST no llega al servidor: no se guarda el despacho y la pantalla solo se recarga vacía. Además la hoja quedaba en la URL del POST (`/despachar_tarea`), así que recargar o volver atrás daba 404. |
+| **Cambio en código** | `despacho.ejs`: el formulario se envía en la misma pestaña, sin `target` ni temporizador. `produccion.js`: tras guardar, redirige (Post/Redirect/Get) a `/reimprimir_factura/<id>?nuevo=1`; `GET /despachar_tarea` redirige a `/despacho`. `hoja_despacho.ejs`: botones «Volver a Despacho» y «Ver historial» (el botón «Cerrar» no funcionaba fuera de una ventana emergente) e impresión automática solo al registrar. |
+| **Verificación** | Con el botón real del formulario: antes, sin petición POST ni fila en la base; después, hoja HD-000019 en la misma pestaña, recargar la hoja funciona, aparece en Facturas y en el historial de despachos. La fila de prueba se borró. |
+
+
+## Segunda ronda tras las pruebas con usuarios: Recepción de Fabriquines y Bodega
+
+| Campo | Registro |
+|---|---|
+| **Problema 1 · cestas** | La tarjeta de Recepción mostraba solo los tabacos pendientes; para saber cuántas cestas faltaban había que preguntarle al bot. |
+| **Cambio 1** | `src/lib/liquidacion.js` calcula las cestas prestadas (las de los despachos entregados que componen la deuda vigente) y la tarjeta muestra «Faltan N cestas de <color> (entregó X de Y)» junto a los tabacos pendientes. El contador se recalcula al escribir las cestas de cada día y pasa a verde al completarse. |
+| **Problema 2 · liquidación** | (a) El botón Liquidar usaba una ventana nueva con redirección a los 2,5 s, el mismo defecto que impedía guardar el despacho; (b) el **abono a préstamo** de la tarjeta se enviaba pero ninguna ruta lo procesaba, así que nunca llegaba a la liquidación; (c) la lista de Nómina mostraba el bruto mientras el comprobante imprimía el neto; (d) no se validaba hoja vacía ni errores de guardado. |
+| **Cambio 2** | `/liquidar_semana` guarda en la misma pestaña, valida hoja vacía y doble liquidación, revisa los errores de cada escritura y abre el comprobante de liquidación (`/imprimir_nomina_v18/<id>?liquidado=1`). `/recepcion_diaria_guardar` registra el abono en `prestamos_fabriquines` y `abonos_prestamo`. Un solo cálculo (`calcularLiquidacion`) alimenta el guardado, el comprobante y la lista de Nómina. |
+| **Problema 3 · Bodega** | Los sacos disponibles salían en una lista larga por pesada, sin búsqueda ni filtro (345 sacos en producción), el icono de tijera era un texto de 11 px sin forma de botón y el saco seleccionado no se distinguía (la clase `seleccionado` no tenía estilo). |
+| **Cambio 3** | `views/produccion/picadura.ejs`: sacos agrupados por peso dentro de cada pesada; buscador por número, filtro por pesada y filtros por peso (35, 28, 21, 14, 7 kg y sobrantes) con contador «Mostrando X de Y»; cada saco es un botón accesible con estado seleccionado visible (borde, fondo y marca de verificación); «Dividir» es un botón con caja, icono de tijera dibujado y texto, de 44 px en móvil, con los tokens de `theme.css` (modo claro y oscuro). |
+| **Verificación** | Manejadores reales contra la base con un fabriquín de prueba, revertido al final: abono 50.000 → 40.000 con su fila de historial; comprobante bruto 112.750 − abono 10.000 = neto 102.750; la liquidación guarda 102.750; rechaza doble liquidación y hoja vacía. Bodega con 345 sacos reales: buscar «12» → 4; peso 7 kg → 20; peso 7 kg + pesada del 19/11 → 15; sin resultados muestra aviso; selección y modal «Dividir» funcionan; sin desborde horizontal a 375 px. |
+
+| Campo | Registro (Liquidar no respondía) |
+|---|---|
+| **Problema** | El botón «Liquidar» pedía confirmación con `confirm()` nativo, que el navegador integrado y los bloqueadores suprimen: el clic no hacía nada y no se enviaba ninguna petición. |
+| **Cambio en código** | `fabriquines_diario.ejs`, `anilladores_recepcion.ejs` y `empaque_recepcion.ejs` usan `UI.confirm`, el diálogo accesible del sistema de diseño; el de Fabriquines explica que el trabajador volverá a la lista cuando tenga una tarea nueva. |
+| **Verificación** | Clic real en «Liquidar» de F09: aparece el diálogo, «Sí, liquidar» guarda la liquidación y abre el comprobante en la misma pestaña. |
+
+
+## Tercera ronda: códigos por rol, panel de trabajadores y liquidación de anilladores
+
+| Campo | Registro |
+|---|---|
+| **Problema 1 · trabajadores** | Solo los fabriquines tenían código (F01…); anilladores, envolvedoras y empacadores se identificaban solo por nombre, y la gestión de trabajadores era una lista única sin separar el alta, el cambio de códigos y la consulta. Además, asignar la semana a una envolvedora fallaba al guardar: `recepcion_envolvedoras.empleado_id` era numérico y las envolvedoras nuevas usan UUID. |
+| **Cambio 1** | Migración `v3.4_empleados_codigos.sql`: columna `codigo` en las tres tablas que no la tenían, tabla `config_codigos` con la inicial de cada rol (F, A, E, P), códigos consecutivos para los trabajadores existentes y `empleado_id` pasado a texto. `src/lib/empleados.js` genera el siguiente código y evita repetirlo entre roles. `/empleados` se divide en tres pestañas (Registrar, Modificar códigos, Lista), construidas con el componente nuevo `data-pestanas` de `ui.js` (WAI-ARIA, flechas del teclado, recuerda la última pestaña). Solo el administrador cambia códigos e iniciales. |
+| **Problema 2 · anilladores** | La liquidación del anillador no dejaba comprobante reimprimible, no validaba hoja vacía ni doble liquidación, y la nómina solo mostraba a los fabriquines. |
+| **Cambio 2** | `/anilladores/liquidar` valida y guarda en la misma pestaña (Post/Redirect/Get) y abre el comprobante `formato_liquidacion_anillador`; el pago se calcula como tabacos recibidos × precio de la hoja. Nueva pantalla `/anilladores/liquidaciones` con el historial; Nómina lista las liquidaciones de fabriquines y anilladores, y el pago archiva la hoja y registra la salida de dinero en el Kardex. El anillado pasa a descontar del inventario de «Tabacos», antes de la envoltura. Se añadieron mejoras menores de etiquetas y estilos en Kardex, Usuarios, Equipos y Pedidos. |
+| **Verificación** | Con sesión de administrador y datos de prueba (borrados al final): se crearon un trabajador por rol y recibieron F65, A07, E03 y P04; el cambio de código a `AZ99` funcionó y un código repetido (`E01`) se rechazó con 422; una hoja de envolvedora con UUID se guardó como pendiente; una inicial inválida (`f1`) se rechazó. Las 11 pantallas tocadas respondieron 200 sin errores de render. |
+
+**Fallo hallado al verificar:** con la clave pública de Supabase, la tabla `config_codigos` quedaba bloqueada por RLS (error 42501), por lo que no se podían guardar las iniciales. Se añadió una política al paso 5 de la migración y, tras ejecutarla, las 4 filas (F, A, E, P) se guardan y leen bien.
+
+**Ajustes al comprobante de anillador:** al revisarlo con 5 liquidaciones reales, las cuentas cuadraban (6.000 tabacos × $11 = $66.000), pero al reimprimir mostraba la fecha de hoy como fecha de liquidación y el número de hoja era un UUID de 36 caracteres. Ahora la hoja guarda `fecha_liquidacion` (migración `v3.5_fecha_liquidacion_anilladores.sql`; si la columna no existe se liquida igual) y el comprobante la muestra; las hojas anteriores a la migración muestran «No registrada» en lugar de una fecha falsa. El número de hoja se acorta a 8 caracteres.
+
+**No probado:** la vista de impresión (papel) del comprobante, la liquidación de una hoja nueva con la columna `fecha_liquidacion` creada y el cambio de una inicial a otra letra, para no alterar datos ni configuración reales.
