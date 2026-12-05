@@ -55,6 +55,8 @@ router.get('/nomina', isAdmin, async (req, res) => {
     const ESTADOS = ['liquidado', 'pagado_y_archivado'];
     const { data: liqFab } = await supabase.from('recepcion_diaria').select('*, empleados_fabriquines(codigo, nombre)').in('estado', ESTADOS);
     const { data: liqAnil } = await supabase.from('recepcion_diaria_anilladores').select('*, empleados_anilladores(nombre)').in('estado', ESTADOS);
+    const { data: liqEnv } = await supabase.from('recepcion_envolvedoras').select('*').in('estado', ESTADOS);
+    const { data: empEnv } = await supabase.from('empleados_envolvedoras').select('id, codigo, nombre');
     const DIAS = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab'];
 
     const liquidaciones = [
@@ -69,8 +71,17 @@ router.get('/nomina', isAdmin, async (req, res) => {
             nombre: r.empleados_anilladores ? r.empleados_anilladores.nombre : 'S/N',
             total: DIAS.reduce((t, d) => t + (parseInt(r[`${d}_tabacos`]) || 0), 0) * (parseInt(r.precio_tabaco) || 11),
             urlComprobante: '/anilladores/liquidacion/' + r.id, urlPagar: '/anilladores/archivar_cierre/' + r.id
-        }))
-    ].sort((x, y) => String(y.fecha).localeCompare(String(x.fecha)) || y.id - x.id);
+        })),
+        ...(liqEnv || []).map(r => {
+            const e = (empEnv || []).find(x => x.id === r.empleado_id);
+            return {
+                tipo: 'envolvedora', id: r.id, fecha: r.semana_inicio, pagado: r.estado === 'pagado_y_archivado',
+                nombre: e ? (e.codigo ? e.codigo + ' - ' : '') + e.nombre : 'S/N',
+                total: DIAS.reduce((t, d) => t + (parseInt(r[`${d}_cestas_out`]) || 0), 0) * (parseInt(r.precio_cesta) || 11000),
+                urlComprobante: '/envolvedoras/liquidacion/' + r.id, urlPagar: '/envolvedoras/archivar_cierre/' + r.id
+            };
+        })
+    ].sort((x, y) => String(y.fecha).localeCompare(String(x.fecha)) || String(y.id).localeCompare(String(x.id)));
 
     res.render('finanzas/nomina', {
         liquidaciones,

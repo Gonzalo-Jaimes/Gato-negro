@@ -132,28 +132,45 @@ router.post('/guardar_envoltedora', isAdmin, async (req, res) => {
         const { error: eUpd } = await supabase.from('recepcion_envolvedoras').update(campos).eq('id', regId);
         if (eUpd) { console.error('[guardar_envoltedora] update:', eUpd.message); return res.send(mostrarAlerta('No se pudo guardar', eUpd.message, 'error', '/envolvedoras/control')); }
     } else {
-        campos.semana_inicio = tiempo.fecha;
-        // Si la hoja no se crea, no se toca el inventario (antes se descontaba aunque el insert fallara)
-        const { error: eIns } = await supabase.from('recepcion_envolvedoras').insert([campos]);
-        if (eIns) { console.error('[guardar_envoltedora] insert:', eIns.message); return res.send(mostrarAlerta('No se pudo crear la hoja', eIns.message + '. No se descontó inventario.', 'error', '/envolvedoras/despacho')); }
-        
-        // Descontar Tabacos Anillados y Papel del inventario
+        // Una envolvedora tiene UNA sola hoja pendiente: si ya la tiene, el despacho nuevo se SUMA a esa hoja
+        // (cestas y papel); lo ya entregado se conserva y el saldo por entregar es asignadas - entregadas.
+        const { data: abiertas } = await supabase.from('recepcion_envolvedoras').select('*').eq('empleado_id', empId).eq('estado', 'pendiente').order('id', { ascending: true });
+        const abierta = (abiertas || [])[0];
+        const cestasNuevas = campos.cestas_asignadas, papelNuevo = campos.papel_trans_g;
+        if (abierta && campos.marca && (abierta.marca || 'Gato') !== campos.marca) {
+            return res.send(mostrarAlerta('Marca distinta', `Esta envolvedora ya tiene una hoja abierta de la marca ${abierta.marca || 'Gato'}. Liquídela antes de asignarle ${campos.marca}.`, 'warning', '/envolvedoras/despacho'));
+        }
+        if (abierta) {
+            if (cestasNuevas <= 0) return res.send(mostrarAlerta('Faltan cestas', 'Indique cuántas cestas se le suman a la hoja abierta.', 'warning', '/envolvedoras/despacho'));
+            const { error: eSum } = await supabase.from('recepcion_envolvedoras').update({
+                cestas_asignadas: (parseInt(abierta.cestas_asignadas) || 0) + cestasNuevas,
+                papel_trans_g: Math.round(((parseFloat(abierta.papel_trans_g) || 0) + papelNuevo) * 1000) / 1000
+            }).eq('id', abierta.id);
+            if (eSum) { console.error('[guardar_envoltedora] sumar:', eSum.message); return res.send(mostrarAlerta('No se pudo sumar', eSum.message + '. No se descontó inventario.', 'error', '/envolvedoras/despacho')); }
+        } else {
+            campos.semana_inicio = tiempo.fecha;
+            // Si la hoja no se crea, no se toca el inventario (antes se descontaba aunque el insert fallara)
+            const { error: eIns } = await supabase.from('recepcion_envolvedoras').insert([campos]);
+            if (eIns) { console.error('[guardar_envoltedora] insert:', eIns.message); return res.send(mostrarAlerta('No se pudo crear la hoja', eIns.message + '. No se descontó inventario.', 'error', '/envolvedoras/despacho')); }
+        }
+
+        // Descontar Tabacos Anillados y Papel del inventario (solo lo que se acaba de despachar)
         if (campos.marca) {
             const mat = `Tabacos Anillados (${campos.marca})`;
-            const cant_tabacos = campos.cestas_asignadas * 1250;
+            const cant_tabacos = cestasNuevas * 1250;
             const { data: invT } = await supabase.from('inventario').select('*').eq('material', mat).single();
             if (invT) {
                 await supabase.from('inventario').update({ cantidad: invT.cantidad - cant_tabacos }).eq('id', invT.id);
-                await supabase.from('movimientos').insert([{ fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'SALIDA', material: mat, cantidad: cant_tabacos, usuario: req.session.usuario || 'Admin', descripcion: `Despacho a Envolvedora` }]);
+                await supabase.from('movimientos').insert([{ fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'SALIDA', material: mat, cantidad: cant_tabacos, usuario: req.session.usuario || 'Admin', descripcion: abierta ? 'Despacho adicional a Envolvedora' : 'Despacho a Envolvedora' }]);
             }
-            
+
             // Descontar Papel de Envoltura (Es único y transparente para todas las marcas)
             const papelMat = `Papel de Envoltura`;
-            if (campos.papel_trans_g > 0) {
+            if (papelNuevo > 0) {
                 const { data: invPapel } = await supabase.from('inventario').select('*').eq('material', papelMat).single();
                 if (invPapel) {
-                    await supabase.from('inventario').update({ cantidad: invPapel.cantidad - campos.papel_trans_g }).eq('id', invPapel.id);
-                    await supabase.from('movimientos').insert([{ fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'SALIDA', material: papelMat, cantidad: campos.papel_trans_g, usuario: req.session.usuario || 'Admin', descripcion: `Despacho a Envolvedora (Papel)` }]);
+                    await supabase.from('inventario').update({ cantidad: invPapel.cantidad - papelNuevo }).eq('id', invPapel.id);
+                    await supabase.from('movimientos').insert([{ fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'SALIDA', material: papelMat, cantidad: papelNuevo, usuario: req.session.usuario || 'Admin', descripcion: abierta ? 'Despacho adicional a Envolvedora (Papel)' : 'Despacho a Envolvedora (Papel)' }]);
                 }
             }
         }
@@ -161,34 +178,84 @@ router.post('/guardar_envoltedora', isAdmin, async (req, res) => {
     res.redirect('/envolvedoras/control');
 });
 
+// Pago de la envolvedora: cestas entregadas (lun-sáb) × precio por cesta de la hoja
+const DIAS_ENV = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab'];
+function totalesEnvolvedora(reg) {
+    const cestas = DIAS_ENV.reduce((s, d) => s + (parseInt(reg[`${d}_cestas_out`]) || 0), 0);
+    const precio = parseInt(reg.precio_cesta) || 11000;
+    return { cestas, tabacos: cestas * 1250, precio, totalPagar: cestas * precio };
+}
+
 router.post('/liquidar_envolvedora/:id', isAdmin, async (req, res) => {
     const regId = req.params.id;
-    const { data: reg } = await supabase.from('recepcion_envolvedoras').select('*').eq('id', regId).single();
-    if (!reg) return res.send(mostrarAlerta('Error', 'Registro no encontrado.', 'error'));
-    const totalCestasOut = reg.lun_cestas_out + reg.mar_cestas_out + reg.mie_cestas_out + reg.jue_cestas_out + reg.vie_cestas_out + reg.sab_cestas_out;
-    const pago = totalCestasOut * reg.precio_cesta;
-    const tiempo = obtenerHoraColombia();
-    // Liquidar: Añadir los tabacos envueltos al inventario global
-    const marca = reg.marca || 'Gato';
-    const matEnvueltos = `Tabacos Envueltos (${marca})`;
-    const totalTabacosOut = totalCestasOut * 1250;
-    const { data: invEnv } = await supabase.from('inventario').select('*').eq('material', matEnvueltos).single();
-    if (invEnv) {
-        await supabase.from('inventario').update({ cantidad: invEnv.cantidad + totalTabacosOut }).eq('id', invEnv.id);
-        await supabase.from('movimientos').insert([{ fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'ENTRADA', material: matEnvueltos, cantidad: totalTabacosOut, usuario: req.session.usuario || 'Admin', descripcion: `Liquidación Envolvedora` }]);
-    }
+    const volver = '/envolvedoras/control';
+    try {
+        const { data: reg } = await supabase.from('recepcion_envolvedoras').select('*').eq('id', regId).single();
+        if (!reg) return res.send(mostrarAlerta('Error', 'Registro no encontrado.', 'error', volver));
+        if (['liquidado', 'pagado', 'pagado_y_archivado'].includes(reg.estado)) return res.send(mostrarAlerta('No se puede liquidar', 'Esta hoja ya fue liquidada.', 'error', volver));
+        const { data: emp } = await supabase.from('empleados_envolvedoras').select('*').eq('id', reg.empleado_id).single();
+        const { cestas, tabacos, precio, totalPagar } = totalesEnvolvedora(reg);
+        if (cestas <= 0) return res.send(mostrarAlerta('Hoja vacía', 'No hay cestas guardadas. Guarde la producción antes de liquidar.', 'warning', volver));
+        const tiempo = obtenerHoraColombia();
 
-    await supabase.from('produccion_fabriquines').insert([{ 
-        fecha: tiempo.fecha, 
-        usuario: String(reg.empleado_id), 
-        cantidad_producida: totalCestasOut, 
-        precio_por_unidad: reg.precio_cesta, 
-        total_ganado: pago, 
-        estado: 'PENDIENTE',
-        marca: marca
+        // 1) Cerrar la hoja primero (solo si sigue pendiente): evita sumar dos veces al inventario con un doble clic.
+        //    fecha_liquidacion (migración v3.6): si la columna no existe se liquida igual.
+        const cierre = { estado: 'liquidado', fecha_liquidacion: new Date().toISOString() };
+        let { data: cerrada, error: eEstado } = await supabase.from('recepcion_envolvedoras').update(cierre).eq('id', regId).eq('estado', 'pendiente').select('id');
+        if (eEstado && /fecha_liquidacion/i.test(eEstado.message)) ({ data: cerrada, error: eEstado } = await supabase.from('recepcion_envolvedoras').update({ estado: 'liquidado' }).eq('id', regId).eq('estado', 'pendiente').select('id'));
+        if (eEstado) throw eEstado;
+        if (!cerrada || cerrada.length === 0) return res.send(mostrarAlerta('No se puede liquidar', 'Esta hoja ya fue liquidada.', 'error', volver));
+
+        // 2) Añadir los tabacos envueltos al inventario global
+        const marca = reg.marca || 'Gato';
+        const matEnvueltos = `Tabacos Envueltos (${marca})`;
+        const { data: invEnv } = await supabase.from('inventario').select('*').eq('material', matEnvueltos).single();
+        if (invEnv) {
+            await supabase.from('inventario').update({ cantidad: invEnv.cantidad + tabacos }).eq('id', invEnv.id);
+            await supabase.from('movimientos').insert([{ fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'ENTRADA', material: matEnvueltos, cantidad: tabacos, usuario: req.session.usuario || 'Admin', descripcion: `Liquidación Envolvedora${emp ? ': ' + emp.nombre : ''}` }]);
+        }
+
+        // 3) Registro de la liquidación (misma tabla que usan fabriquines y anilladores): respaldo del pago
+        const { error: ePago } = await supabase.from('produccion_fabriquines').insert([{
+            fecha: tiempo.fecha, usuario: `${emp ? emp.nombre : reg.empleado_id} (Envolvedora)`, cantidad_producida: cestas,
+            precio_por_unidad: precio, total_ganado: totalPagar, estado: 'PAGADO', marca
+        }]);
+        if (ePago) console.error('[envolvedoras liquidar] produccion_fabriquines:', ePago.message);
+
+        // Post/Redirect/Get: se abre el comprobante; el pago se confirma desde Nómina
+        res.redirect('/envolvedoras/liquidacion/' + regId + '?liquidado=1');
+    } catch (e) {
+        console.error('[liquidar_envolvedora]', e);
+        res.send(mostrarAlerta('Liquidación NO completada', 'No se pudo guardar: ' + (e.message || 'error desconocido') + '. Revise la hoja antes de repetir.', 'error', volver));
+    }
+});
+
+// Comprobante de liquidación (reimprimible desde Nómina)
+router.get('/envolvedoras/liquidacion/:id', isAdmin, async (req, res) => {
+    const { data: reg } = await supabase.from('recepcion_envolvedoras').select('*').eq('id', req.params.id).single();
+    if (!reg) return res.redirect('/nomina');
+    const { data: emp } = await supabase.from('empleados_envolvedoras').select('*').eq('id', reg.empleado_id).single();
+    res.render('finanzas/formato_liquidacion_envolvedora', {
+        empleado: emp || { nombre: 'S/N' }, reg, tiempo: obtenerHoraColombia(),
+        totales: totalesEnvolvedora(reg), liquidadoAhora: req.query.liquidado === '1'
+    });
+});
+
+// Pago (archivar la liquidación, desde Nómina)
+router.post('/envolvedoras/archivar_cierre/:id', isAdmin, async (req, res) => {
+    const { data: reg } = await supabase.from('recepcion_envolvedoras').select('*').eq('id', req.params.id).single();
+    if (!reg || reg.estado !== 'liquidado') return res.send(mostrarAlerta('No se puede pagar', 'La hoja no existe o ya fue pagada.', 'error', '/nomina'));
+    const { error } = await supabase.from('recepcion_envolvedoras').update({ estado: 'pagado_y_archivado' }).eq('id', reg.id).eq('estado', 'liquidado');
+    if (error) return res.send(mostrarAlerta('Error', 'No se pudo registrar el pago: ' + error.message, 'error', '/nomina'));
+    const { data: emp } = await supabase.from('empleados_envolvedoras').select('nombre').eq('id', reg.empleado_id).single();
+    const tiempo = obtenerHoraColombia();
+    const { error: eMov } = await supabase.from('movimientos').insert([{
+        fecha: tiempo.fecha, hora: tiempo.hora, tipo_movimiento: 'SALIDA', material: 'Dinero (Nómina)',
+        cantidad: totalesEnvolvedora(reg).totalPagar, usuario: req.session.usuario || 'Admin',
+        descripcion: `Pago de nómina Envolvedora: ${emp ? emp.nombre : 'S/N'} (semana ${reg.semana_inicio})`
     }]);
-    await supabase.from('recepcion_envolvedoras').update({ estado: 'pagado' }).eq('id', regId);
-    res.send(mostrarAlerta('✅ Liquidada', `Total: $${pago.toLocaleString('es-CO')} COP por ${totalCestasOut} cestas.`, 'success'));
+    if (eMov) console.error('[envolvedoras pago] kardex:', eMov.message);
+    res.redirect('/nomina');
 });
 
 // ---------------- DESPACHOS EMPAQUE ----------------
