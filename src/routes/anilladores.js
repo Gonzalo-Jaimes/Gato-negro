@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { supabase, mostrarAlerta, obtenerHoraColombia } = require('../lib/shared');
 const { isAdmin } = require('../lib/middleware');
+const { crearTrabajador } = require('../lib/empleados');
 
 // Pago del anillador: tabacos recibidos × precio por tabaco guardado en la hoja (11 por defecto)
 const DIAS = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab'];
@@ -52,7 +53,8 @@ router.get('/anilladores/recepcion', isAdmin, async (req, res) => {
 router.post('/api/anilladores/empleados', isAdmin, async (req, res) => {
     const { nombre, cedula } = req.body;
     try {
-        await supabase.from('empleados_anilladores').insert([{ nombre, cedula }]);
+        const { data } = await crearTrabajador('anillador', { nombre, cedula });
+        if (!data) return res.redirect('/anilladores/inventario?error=crear_empleado');
         res.redirect('/anilladores/inventario?ok=empleado_creado');
     } catch(e) {
         res.redirect('/anilladores/inventario?error=crear_empleado');

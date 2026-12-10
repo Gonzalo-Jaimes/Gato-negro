@@ -244,10 +244,11 @@ router.post('/recepcion_diaria_guardar', isAdmin, async (req, res) => {
     const difCestas = newTotalC - oldCest;
     let colorCestaRetorno = 'Cestas Generales'; 
     if (difCestas !== 0) {
-        const { data: ultimoDespacho } = await supabase.from('movimientos')
-            .select('material').ilike('material', 'Cestas%').ilike('descripcion', `%${emp ? emp.codigo : ''}%`)
-            .order('id', { ascending: false }).limit(1).single();
-        if (ultimoDespacho && ultimoDespacho.material) colorCestaRetorno = ultimoDespacho.material;
+        // Por el id del trabajador: buscarlo por su código en el Kardex falla si los códigos se renumeran
+        const { data: ultimoDespacho } = await supabase.from('despachos_registro')
+            .select('color_cesta').eq('empleado_id', empId).eq('estado', 'entregado')
+            .order('id', { ascending: false }).limit(1).maybeSingle();
+        if (ultimoDespacho && ultimoDespacho.color_cesta) colorCestaRetorno = ultimoDespacho.color_cesta;
     }
     await difStock(colorCestaRetorno, 'Herramientas', difCestas, 'Retorno Bulto');
 

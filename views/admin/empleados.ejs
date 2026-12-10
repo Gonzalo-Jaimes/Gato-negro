@@ -20,7 +20,7 @@
 </style>
 
 <h1>👨‍🏭 Gestión de Trabajadores</h1>
-<p style="color: var(--text-muted); margin-bottom: var(--space-6);">Crea trabajadores de cada rol (fabriquín, anillador, envolvedor y empacador). El código se asigna solo, en consecutivo según la inicial del rol, y solo un administrador puede cambiarlo.</p>
+<p style="color: var(--text-muted); margin-bottom: var(--space-6);">Crea trabajadores de cada rol (fabriquín, anillador, envolvedor y empacador). El código se asigna solo, con la inicial del rol; los roles que comparten letra comparten el consecutivo. Solo un administrador puede cambiarlo.</p>
 
 <% if (faltantes.length || !configurable) { %>
 <div class="emp-aviso" role="status">
@@ -69,12 +69,12 @@
 <section data-pestana="Modificar códigos" data-icono="🔤">
 <h2 id="h-iniciales" style="margin-top: 0;">Iniciales de los códigos</h2>
 <form id="form-iniciales" class="card emp-bloqueable" aria-labelledby="h-iniciales" novalidate style="margin-top: var(--space-3);">
-    <p style="color: var(--text-muted); margin-bottom: var(--space-4);">Cambiar una inicial solo afecta a los códigos <strong>nuevos</strong>. Los ya creados se editan uno por uno en la lista.</p>
+    <p style="color: var(--text-muted); margin-bottom: var(--space-4);">Cambiar una inicial <strong>renumera a los trabajadores</strong> de ese rol. Si varios roles comparten letra, se numeran en orden: Fabriquín, Anillador, Envolvedor y Empacador. Antes de aplicar verás la lista de cambios.</p>
     <div class="emp-iniciales">
         <% Object.keys(roles).forEach(function(r) { %>
         <div class="field">
             <label for="ini-<%= r %>"><%= roles[r].etiqueta %></label>
-            <input type="text" id="ini-<%= r %>" name="<%= r %>" class="input" value="<%= iniciales[r] %>" data-original="<%= iniciales[r] %>" readonly maxlength="3" autocomplete="off" style="text-transform: uppercase;">
+            <input type="text" id="ini-<%= r %>" name="<%= r %>" class="input" value="<%= iniciales[r] %>" data-original="<%= iniciales[r] %>" readonly maxlength="1" autocomplete="off" style="text-transform: uppercase;">
         </div>
         <% }); %>
         <div class="emp-acciones-ini">
@@ -196,8 +196,10 @@ document.addEventListener('DOMContentLoaded', function () {
 
     /* --- Alta: validación por campo (mismas reglas que el servidor) y envío asíncrono --- */
     UI.form(form, {
+        // UI.form solo envía los campos que aparecen aquí: sin "rol" todo se guardaba como fabriquín
         campos: {
-            codigo: (v) => v && !/^[A-Za-z]{1,3}\d{1,4}$/.test(v) ? 'El código lleva letras y luego números, sin espacios (ejemplo: F01).' : null,
+            rol: (v) => !v ? 'Elige el rol del trabajador.' : null,
+            codigo: (v) => v && !/^[A-Za-z]\d{2,4}$/.test(v) ? 'El código es una letra y al menos dos números (ejemplo: F01).' : null,
             nombre: (v) => !v ? 'Escribe el nombre completo del trabajador.'
                 : v.length < 3 ? 'El nombre es muy corto: escribe al menos 3 letras.'
                 : !/^[\p{L}][\p{L}\s.'-]*$/u.test(v) ? 'El nombre solo puede tener letras, espacios, punto, apóstrofo o guion.' : null,
@@ -221,9 +223,22 @@ document.addEventListener('DOMContentLoaded', function () {
         const btn = e.target.querySelector('button[type=submit]');
         UI.setLoading(btn, true);
         try {
-            await UI.postJSON('/empleados/iniciales', datos);
+            let r = await UI.postJSON('/empleados/iniciales', datos);
+            if (r.requiereConfirmacion) {
+                const MAX = 15;
+                const lineas = r.cambios.slice(0, MAX).map(c => (c.antes || 'Sin código') + ' → ' + c.despues + '   ' + (c.nombre || ''));
+                if (r.cambios.length > MAX) lineas.push('… y ' + (r.cambios.length - MAX) + ' más.');
+                const acepta = await UI.confirm({
+                    titulo: 'Se cambiará el código de ' + r.cambios.length + (r.cambios.length === 1 ? ' trabajador' : ' trabajadores'),
+                    mensaje: lineas.join('\n') + '\n\nAvísales su código nuevo. El historial anterior conserva el código viejo.',
+                    confirmar: 'Cambiar códigos',
+                    peligro: true
+                });
+                if (!acepta) { UI.setLoading(btn, false); return; }
+                r = await UI.postJSON('/empleados/iniciales', Object.assign({ confirmar: r.firma }, datos));
+            }
             confirmar(e.target);
-            UI.toast('Iniciales guardadas. Aplican a los códigos nuevos.', 'success');
+            UI.toast(r.cambiados ? 'Iniciales guardadas y ' + r.cambiados + ' códigos actualizados.' : 'Iniciales guardadas.', 'success');
             setTimeout(() => location.reload(), 700);
         } catch (err) {
             UI.toast(err.mensaje, 'danger');
