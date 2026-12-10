@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { supabase, bcrypt, mostrarAlerta, obtenerHoraColombia, registrarAuditoria } = require('../lib/shared');
 const { isAdmin, isAuth, quiereJSON } = require('../lib/middleware');
-const { ROLES, REGEX_INICIAL, REGEX_CODIGO, leerIniciales, siguienteCodigo, codigoEnUso } = require('../lib/empleados');
+const { ROLES, REGEX_INICIAL, REGEX_CODIGO, leerIniciales, leerTrabajadores, planRenumeracion, codigoEnUso, crearTrabajador, faltaFuncion } = require('../lib/empleados');
 
 // ---------------- LOGIN / LOGOUT ----------------
 
@@ -249,28 +249,25 @@ router.get('/api/empleados', isAdmin, async (req, res) => {
 
 router.post('/agregar_empleado', isAdmin, async (req, res) => {
     const json = quiereJSON(req);
-    const rol = String(req.body.rol || 'fabriquin');
+    // Sin rol por defecto: antes, si el formulario no lo enviaba, todo quedaba como fabriquín
+    const rol = String(req.body.rol || '');
     if (!ROLES[rol]) return fallo(req, res, 422, 'Elige un rol válido.', { rol: 'Elige un rol válido.' });
     const datos = {
         nombre: String(req.body.nombre || '').trim().replace(/\s+/g, ' '),
         cedula: String(req.body.cedula || '').trim()
     };
     const campos = validarEmpleado(datos);
-    const { iniciales } = await leerIniciales();
-    let codigo = String(req.body.codigo || '').trim().toUpperCase();
-    if (!codigo) codigo = await siguienteCodigo(rol, iniciales[rol]);
-    else if (!REGEX_CODIGO.test(codigo)) campos.codigo = 'El código lleva letras y luego números, sin espacios (ejemplo: F01 o AN12).';
-    if (!campos.codigo && await codigoEnUso(codigo)) campos.codigo = `Ya existe un trabajador con el código ${codigo}. Usa otro código.`;
+    const manual = String(req.body.codigo || '').trim().toUpperCase();
+    if (manual && !REGEX_CODIGO.test(manual)) campos.codigo = 'El código es una letra y al menos dos números (ejemplo: F01).';
     if (Object.keys(campos).length) return fallo(req, res, 422, 'Revisa los datos marcados.', campos);
 
-    const fila = { ...datos, codigo };
-    if (rol === 'fabriquin') fila.deuda_tabacos = 0;
-    let { data, error } = await supabase.from(ROLES[rol].tabla).insert([fila]).select('*').single();
+    const { data, enUso, error } = await crearTrabajador(rol, datos, manual);
+    if (enUso) return fallo(req, res, 422, 'Revisa los datos marcados.', { codigo: `Ya existe un trabajador con el código ${enUso}. Usa otro código.` });
     if (error && /codigo/i.test(error.message) && rol !== 'fabriquin') {
         return fallo(req, res, 500, 'Falta ejecutar la migración v3.4_empleados_codigos.sql en Supabase (columna "codigo" ausente).');
     }
     if (error) { console.error('[agregar_empleado]', error.message); return fallo(req, res, 500, 'No se pudo guardar en la base de datos. Inténtalo de nuevo.'); }
-    registrarAuditoria(req, 'Empleados', 'EMPLEADO_CREADO', { detalle: `${ROLES[rol].etiqueta} ${codigo} - ${datos.nombre}` });
+    registrarAuditoria(req, 'Empleados', 'EMPLEADO_CREADO', { detalle: `${ROLES[rol].etiqueta} ${data.codigo} - ${datos.nombre}` });
     const emp = { id: data.id, rol, codigo: data.codigo, nombre: data.nombre, cedula: data.cedula };
     if (json) return res.status(201).json({ ok: true, empleado: emp });
     res.redirect('/empleados');
@@ -281,7 +278,7 @@ router.post('/empleados/:rol/:id/codigo', isAdmin, async (req, res) => {
     const { rol, id } = req.params;
     if (!ROLES[rol]) return fallo(req, res, 404, 'Rol no válido.');
     const codigo = String(req.body.codigo || '').trim().toUpperCase();
-    if (!REGEX_CODIGO.test(codigo)) return fallo(req, res, 422, 'El código lleva letras y luego números, sin espacios (ejemplo: F01 o AN12).', { codigo: 'Formato inválido.' });
+    if (!REGEX_CODIGO.test(codigo)) return fallo(req, res, 422, 'El código es una letra y al menos dos números (ejemplo: F01).', { codigo: 'Formato inválido.' });
     if (await codigoEnUso(codigo, { rol, id })) return fallo(req, res, 422, `Ya existe un trabajador con el código ${codigo}.`, { codigo: 'Código repetido.' });
     const { error } = await supabase.from(ROLES[rol].tabla).update({ codigo }).eq('id', id);
     if (error) { console.error('[codigo_empleado]', error.message); return fallo(req, res, 500, 'No se pudo cambiar el código. ¿Ya se ejecutó la migración v3.4?'); }
@@ -290,20 +287,43 @@ router.post('/empleados/:rol/:id/codigo', isAdmin, async (req, res) => {
     res.redirect('/empleados');
 });
 
-// Cambiar la inicial de cada rol (solo admin). Afecta solo a los códigos que se creen de ahí en adelante.
+// Cambiar la inicial de cada rol (solo admin). Renumera a los trabajadores de los roles afectados:
+// la primera petición devuelve la vista previa y la segunda, con "confirmar", la aplica toda o nada.
 router.post('/empleados/iniciales', isAdmin, async (req, res) => {
-    const filas = [];
+    const nuevas = {};
     const campos = {};
     for (const rol of Object.keys(ROLES)) {
         const inicial = String(req.body[rol] || '').trim().toUpperCase();
-        if (!REGEX_INICIAL.test(inicial)) campos[rol] = 'Usa de 1 a 3 letras (ejemplo: F).';
-        filas.push({ rol, inicial });
+        if (!REGEX_INICIAL.test(inicial)) campos[rol] = 'Usa una sola letra (ejemplo: F).';
+        nuevas[rol] = inicial;
     }
-    if (Object.keys(campos).length) return fallo(req, res, 422, 'Revisa las iniciales marcadas.', campos);
-    const { error } = await supabase.from('config_codigos').upsert(filas, { onConflict: 'rol' });
-    if (error) { console.error('[iniciales]', error.message); return fallo(req, res, 500, 'No se pudieron guardar las iniciales. Falta ejecutar la migración v3.4_empleados_codigos.sql.'); }
-    registrarAuditoria(req, 'Empleados', 'EMPLEADO_INICIALES', { detalle: filas.map(f => `${f.rol}=${f.inicial}`).join(', ') });
-    if (quiereJSON(req)) return res.json({ ok: true });
+    if (Object.keys(campos).length) return fallo(req, res, 422, 'Cada inicial debe ser una sola letra.', campos);
+
+    const { iniciales, configurable } = await leerIniciales();
+    const { trabajadores, faltantes } = await leerTrabajadores();
+    if (!configurable || faltantes.length) return fallo(req, res, 500, 'No se pudieron guardar las iniciales. Falta ejecutar la migración v3.4_empleados_codigos.sql.');
+
+    const cambios = planRenumeracion(trabajadores, iniciales, nuevas);
+    const firma = cambios.map(c => `${c.rol}:${c.id}:${c.antes}>${c.despues}`).join('|');
+
+    if (cambios.length && req.body.confirmar !== firma) {
+        if (!quiereJSON(req)) return fallo(req, res, 422, 'Este cambio renumera trabajadores: confírmalo desde la pantalla de Trabajadores.');
+        const conNombre = cambios.map(c => ({ ...c, nombre: (trabajadores.find(e => e.rol === c.rol && e.id === c.id) || {}).nombre }));
+        return res.json({ ok: true, requiereConfirmacion: true, cambios: conNombre, firma });
+    }
+
+    let error;
+    if (cambios.length) {
+        ({ error } = await supabase.rpc('aplicar_codigos', { p_iniciales: nuevas, p_cambios: cambios }));
+    } else {
+        ({ error } = await supabase.from('config_codigos').upsert(Object.keys(nuevas).map(rol => ({ rol, inicial: nuevas[rol] })), { onConflict: 'rol' }));
+    }
+    if (faltaFuncion(error)) return fallo(req, res, 500, 'No se cambió nada: falta ejecutar la migración v3.7_codigos_atomicos.sql en Supabase.');
+    if (error && /datos_cambiaron|codigo_en_uso/.test(error.message)) return fallo(req, res, 409, 'No se cambió nada: los trabajadores se modificaron mientras confirmabas. Vuelve a intentarlo.');
+    if (error) { console.error('[iniciales]', error.message); return fallo(req, res, 500, 'No se pudieron guardar las iniciales. No se cambió nada.'); }
+
+    registrarAuditoria(req, 'Empleados', 'EMPLEADO_INICIALES', { detalle: Object.keys(nuevas).map(r => `${r}=${nuevas[r]}`).join(', '), cambios });
+    if (quiereJSON(req)) return res.json({ ok: true, cambiados: cambios.length });
     res.redirect('/empleados');
 });
 
