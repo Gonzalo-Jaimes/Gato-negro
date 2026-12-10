@@ -11,6 +11,21 @@ const TABACOS_POR_CESTA = 1250;
 
 const sumaDias = (reg, sufijo) => DIAS.reduce((s, d) => s + (parseInt(reg[`${d}_${sufijo}`]) || 0), 0);
 
+// Los descuentos más antiguos que suman exactamente lo que se descontó al liquidar.
+// Si no cuadran, se muestra una sola línea con el monto en vez de un detalle equivocado.
+function descuentosHasta(lista, monto) {
+    const ordenados = [...lista].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+    const elegidos = [];
+    let suma = 0;
+    for (const d of ordenados) {
+        if (suma >= monto) break;
+        elegidos.push(d);
+        suma += d.monto;
+    }
+    if (suma === monto) return elegidos;
+    return monto > 0 ? [{ tipo: 'abono', monto, nota: 'Descuentos aplicados al liquidar', fecha: null }] : [];
+}
+
 async function calcularLiquidacion(supabase, reg) {
     const total_tabacos = sumaDias(reg, 'tabacos');
     const total_cestas = sumaDias(reg, 'cestas');
@@ -41,11 +56,23 @@ async function calcularLiquidacion(supabase, reg) {
         });
     } catch (e) { /* sin descuentos si la consulta falla: el comprobante muestra el bruto */ }
 
+    let total_neto = Math.max(0, total_bruto - descuentos);
+    let desglose = desglose_descuentos;
+
+    // Hoja ya liquidada: manda el neto que se guardó (total_ganado). Sin esto, un abono hecho después
+    // aparecería al reimprimir el comprobante y no coincidiría con lo pagado.
+    const guardado = parseFloat(reg.total_ganado);
+    if (['liquidado', 'pagado_y_archivado'].includes(reg.estado) && Number.isFinite(guardado)) {
+        total_neto = guardado;
+        descuentos = Math.max(0, total_bruto - guardado);
+        desglose = descuentosHasta(desglose_descuentos, descuentos);
+    }
+
     return {
         total_tabacos, total_cestas,
         pago_tabacos, pago_recorte, pago_vena, pago_extras,
-        total_bruto, descuentos, desglose_descuentos,
-        total_neto: Math.max(0, total_bruto - descuentos),
+        total_bruto, descuentos, desglose_descuentos: desglose,
+        total_neto,
         valor_tabaco: VALOR_TABACO, valor_recorte: VALOR_RECORTE, valor_vena: VALOR_VENA, valor_extra: VALOR_EXTRA
     };
 }

@@ -444,8 +444,10 @@ router.post('/liquidar_semana/:id', isAdmin, async (req, res) => {
     const tiempo = obtenerHoraColombia();
     try {
         // total_ganado = lo que se paga (neto de abonos), igual al comprobante y a la lista de Nómina
-        const { error: e1 } = await supabase.from('recepcion_diaria').update({ estado: 'liquidado', total_ganado: liq.total_neto }).eq('id', regId);
+        // La hoja se cierra primero y solo si sigue pendiente: evita liquidar dos veces con un doble envío
+        const { data: cerrada, error: e1 } = await supabase.from('recepcion_diaria').update({ estado: 'liquidado', total_ganado: liq.total_neto }).eq('id', regId).eq('estado', 'pendiente').select('id');
         if (e1) throw e1;
+        if (!cerrada || cerrada.length === 0) return res.send(mostrarAlerta('No se puede liquidar', 'Esta hoja ya fue liquidada.', 'error', '/recepcion_diaria'));
         const nueva_deuda = Math.max(0, (parseInt(emp.deuda_tabacos) || 0) - liq.total_tabacos);
         const { error: e2 } = await supabase.from('empleados_fabriquines').update({ deuda_tabacos: nueva_deuda }).eq('id', emp.id);
         if (e2) throw e2;

@@ -161,6 +161,14 @@ router.post('/anilladores/liquidar_semana/:id', isAdmin, async (req, res) => {
         const totalAnillosMerma = reg.merma_anillos || 0;
         const totalTabacosMerma = reg.merma_tabacos || 0;
 
+        // La hoja se cierra primero y solo si sigue pendiente: evita descontar la deuda y sumar inventario dos veces con un doble envío.
+        // Se guarda la fecha de liquidación para reimprimir el comprobante con su fecha real (migración v3.5; si falta la columna se liquida igual)
+        const cerrar = campos => supabase.from('recepcion_diaria_anilladores').update(campos).eq('id', regId).eq('estado', 'pendiente').select('id');
+        let { data: cerrada, error: eEstado } = await cerrar({ estado: 'liquidado', fecha_liquidacion: new Date().toISOString() });
+        if (eEstado && /fecha_liquidacion/i.test(eEstado.message)) ({ data: cerrada, error: eEstado } = await cerrar({ estado: 'liquidado' }));
+        if (eEstado) throw eEstado;
+        if (!cerrada || cerrada.length === 0) return res.send(mostrarAlerta('No se puede liquidar', 'Esta hoja ya fue liquidada.', 'error', '/anilladores/recepcion'));
+
         // Descontar deudas del anillador
         const nuevaDeudaTabacos = Math.max(0, emp.deuda_tabacos - (totalTabacos + totalTabacosMerma));
         const nuevaDeudaAnillos = Math.max(0, emp.deuda_anillos - (totalTabacos + totalAnillosMerma));
@@ -183,12 +191,6 @@ router.post('/anilladores/liquidar_semana/:id', isAdmin, async (req, res) => {
                 descripcion: `Liquidación Semanal Anillador: ${emp.nombre}` 
             }]);
         }
-
-        // Marcar semana como liquidada
-        // Se guarda la fecha de liquidación para reimprimir el comprobante con su fecha real (migración v3.5; si falta la columna se liquida igual)
-        let { error: eEstado } = await supabase.from('recepcion_diaria_anilladores').update({ estado: 'liquidado', fecha_liquidacion: new Date().toISOString() }).eq('id', regId);
-        if (eEstado && /fecha_liquidacion/i.test(eEstado.message)) ({ error: eEstado } = await supabase.from('recepcion_diaria_anilladores').update({ estado: 'liquidado' }).eq('id', regId));
-        if (eEstado) throw eEstado;
 
         // Registro de la liquidación (misma tabla que usan los fabriquines): queda como respaldo del pago
         const { totalPagar } = totalesAnillador(reg);
