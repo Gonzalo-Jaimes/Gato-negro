@@ -41,7 +41,7 @@
         <label for="emp-rol">Rol</label>
         <select id="emp-rol" name="rol" class="input" required>
             <% Object.keys(roles).forEach(function(r) { %>
-            <option value="<%= r %>" data-inicial="<%= iniciales[r] %>" <%= faltantes.includes(r) ? 'disabled' : '' %>><%= roles[r].etiqueta %> (<%= iniciales[r] %>)</option>
+            <option value="<%= r %>" data-etiqueta="<%= roles[r].etiqueta %>" data-inicial="<%= iniciales[r] %>" <%= faltantes.includes(r) ? 'disabled' : '' %>><%= roles[r].etiqueta %> (<%= iniciales[r] %>)</option>
             <% }); %>
         </select>
         <span class="field-hint" id="emp-rol-ayuda">Define la inicial del código.</span>
@@ -179,6 +179,12 @@ document.addEventListener('DOMContentLoaded', function () {
     UI.tabla(tablaEl, {
         etiquetaBusqueda: 'Buscar trabajador por rol, código, nombre o documento',
         placeholder: 'Buscar trabajador…',
+        filtros: [{
+            id: 'rol',
+            etiqueta: 'Rol',
+            opciones: [['', 'Todos los roles'], ...Array.from(selRol.options, o => [o.value, o.dataset.etiqueta])],
+            coincide: (tr, v) => tr.dataset.rol === v
+        }],
         vacio: {
             titulo: 'Aún no hay trabajadores registrados',
             texto: 'Registra al primero con el formulario de arriba.',
