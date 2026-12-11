@@ -1,3 +1,24 @@
+### [2026-12-10 21:08] - Bodega con pestañas y filtro por rol en trabajadores
+
+**1. ¿Qué se hizo?**
+- Bodega (`/bodega`, `views/produccion/picadura.ejs`) quedó dividida en tres pestañas: "Despacho de material" (incluye las entregas recientes), "Registrar pesada" y "Sacos disponibles".
+- La lista de trabajadores (`views/admin/empleados.ejs`) tiene un filtro por rol.
+
+**2. ¿Cómo se hizo?**
+- Con el sistema declarativo existente `data-pestanas` / `data-pestana` de `public/js/ui.js`.
+- Como los sacos se eligen en una pestaña y se despachan en otra, se agregaron los botones "Elegir sacos" y "Continuar con el despacho" (usan `tabsMostrar`) y una barra con el total seleccionado. El panel de despacho dejó de ser fijo (sticky).
+- El filtro usa la opción `filtros` de `UI.tabla` y compara con el `data-rol` de cada fila.
+
+**3. ¿Por qué se hizo?**
+- Lo pidió el usuario: separar cada apartado como en el registro de empleados y poder filtrar trabajadores por rol.
+
+**4. Resultado obtenido**
+- Cada apartado de Bodega se ve por separado y la selección de sacos se conserva al cambiar de pestaña. La lista se filtra por Fabriquín, Anillador, Envolvedor/a o Empacador y se combina con la búsqueda.
+
+**5. Verificaciones realizadas**
+- En el navegador, con un servidor temporal y datos de prueba (sin Supabase ni Telegram): cambio de pestañas, selección de un saco, estado de la meta, cálculo de la pesada y el filtro con cada rol. Sin errores en consola.
+- No probado: despacho y registro de pesada contra la base real, ni vista móvil.
+
 ### [2026-12-10 20:30] - Migración v4.0 aplicada en Supabase
 
 **1. ¿Qué se hizo?**

@@ -50,6 +50,7 @@
     .saco-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .saco-item, .btn-dividir { transition: none; } }
+.sel-barra     { position: sticky; top: var(--space-2); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); padding: var(--space-3); background: var(--primary-soft); border: 1px solid var(--primary); border-radius: var(--radius-sm); color: var(--text-main); font-weight: 600; }
 .inp-qty      { width: 60px; padding: 6px; border: 1px solid var(--border-color); border-radius: 6px; text-align: center; color: var(--text-main); background: var(--bg-card); }
 
 </style>
@@ -132,8 +133,11 @@
     </div>
 </div>
 
-<!-- ⚡ PANEL DE DESPACHO ACTIVO (STICKY) -->
-<div class="card" style="position: sticky; top: 10px; z-index: 1000; border: 2px solid var(--primary); background: var(--primary-soft); margin-bottom: 28px; backdrop-filter: blur(10px);">
+<div data-pestanas="bodega">
+
+<section id="panel-despacho" data-pestana="Despacho de material" data-icono="📥">
+<!-- ⚡ PANEL DE DESPACHO ACTIVO -->
+<div class="card" style="border: 2px solid var(--primary); background: var(--primary-soft); margin-bottom: 28px;">
     <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
         <span style="font-size: 24px;">📥</span>
         <h3 style="margin: 0; border: none; padding: 0; color: var(--text-main);">Despacho de Material Activo</h3>
@@ -192,14 +196,53 @@
             <div id="resumen-sacos-sel" style="margin-top:8px; font-size:13px; color:var(--text-main); font-weight: bold; text-align: center;">
                 0 bultos seleccionados
             </div>
+            <button type="button" class="btn btn-ghost btn-sm btn-block" data-ir-pestana="panel-sacos" style="margin-top: var(--space-2);">📦 Elegir sacos</button>
             <p id="pic-error" style="color:var(--danger); font-size:12px; margin-top:6px; font-weight: bold; text-align: center; display:none;"></p>
         </div>
     </div>
 </div>
 
-<div class="pic-grid">
+<!-- HISTORIAL DE ENTREGAS RECIENTES -->
+<div class="pic-card" style="margin-bottom: 24px;">
+    <h3>📋 Entregas Recientes de Sacas</h3>
+    <% if (sacosEntregados.length === 0) { %>
+        <p style="color: var(--text-muted);">Sin entregas registradas.</p>
+    <% } else { %>
+    <table>
+        <tr>
+            <th>Fecha</th>
+            <th>Fabriquín</th>
+            <th>Lote</th>
+            <th>Sacos Entregados</th>
+            <th>Total kg</th>
+        </tr>
+        <% 
+            // Agrupar por empleado + fecha
+            const entregasMapa = {};
+            sacosEntregados.forEach(s => {
+                const key = `${s.fecha_entrega}_${s.empleado_id}`;
+                if (!entregasMapa[key]) entregasMapa[key] = { fecha: s.fecha_entrega, empleado: s.empleados_fabriquines?.nombre || '?', sacos: [], kg: 0, lote_fecha: s.lotes_picadura?.fecha || '?' };
+                entregasMapa[key].sacos.push(`#${s.numero_saco}(${s.peso_kg}kg)`);
+                entregasMapa[key].kg += parseFloat(s.peso_kg);
+            });
+            const entregas = Object.values(entregasMapa).sort((a,b) => b.fecha > a.fecha ? 1:-1).slice(0,20);
+        %>
+        <% entregas.forEach(e => { %>
+        <tr>
+            <td><%= e.fecha %></td>
+            <td style="font-weight:bold; text-transform:capitalize;"><%= e.empleado %></td>
+            <td><small>Pesada <%= e.lote_fecha %></small></td>
+            <td><%= e.sacos.join(', ') %></td>
+            <td><strong><%= e.kg.toFixed(1) %> kg</strong></td>
+        </tr>
+        <% }); %>
+    </table>
+    <% } %>
+</div>
+</section>
 
-    <!-- COL IZQUIERDA: Registrar nuevo lote -->
+<section id="panel-pesada" data-pestana="Registrar pesada" data-icono="⚗️" style="max-width: 720px;">
+    <!-- Registrar nuevo lote -->
     <div>
         <div class="pic-card">
             <h3>⚗️ Registrar Pesada (Lote Nuevo)</h3>
@@ -248,8 +291,10 @@
             </form>
         </div>
     </div>
+</section>
 
-    <!-- COL DERECHA: sacos disponibles agrupados por peso, con filtros -->
+<section id="panel-sacos" data-pestana="Sacos disponibles" data-icono="📦">
+    <!-- Sacos disponibles agrupados por peso, con filtros -->
     <div>
         <%
             const _ICO_TIJERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>';
@@ -261,6 +306,10 @@
         %>
         <div class="pic-card">
             <h3>📦 Sacos Disponibles por Lote</h3>
+            <div class="sel-barra">
+                <span id="sel-barra-texto" role="status" aria-live="polite">0 bultos seleccionados</span>
+                <button type="button" class="btn btn-success btn-sm" data-ir-pestana="panel-despacho">Continuar con el despacho →</button>
+            </div>
             <% if (lotes.length === 0) { %>
                 <p style="color: var(--text-muted); text-align: center; padding: 20px;">Sin lotes registrados aún.</p>
             <% } else { %>
@@ -350,44 +399,8 @@
             <% } %>
         </div>
     </div>
-</div>
+</section>
 
-<!-- HISTORIAL DE ENTREGAS RECIENTES -->
-<div class="pic-card" style="margin-bottom: 24px;">
-    <h3>📋 Entregas Recientes de Sacas</h3>
-    <% if (sacosEntregados.length === 0) { %>
-        <p style="color: var(--text-muted);">Sin entregas registradas.</p>
-    <% } else { %>
-    <table>
-        <tr>
-            <th>Fecha</th>
-            <th>Fabriquín</th>
-            <th>Lote</th>
-            <th>Sacos Entregados</th>
-            <th>Total kg</th>
-        </tr>
-        <% 
-            // Agrupar por empleado + fecha
-            const entregasMapa = {};
-            sacosEntregados.forEach(s => {
-                const key = `${s.fecha_entrega}_${s.empleado_id}`;
-                if (!entregasMapa[key]) entregasMapa[key] = { fecha: s.fecha_entrega, empleado: s.empleados_fabriquines?.nombre || '?', sacos: [], kg: 0, lote_fecha: s.lotes_picadura?.fecha || '?' };
-                entregasMapa[key].sacos.push(`#${s.numero_saco}(${s.peso_kg}kg)`);
-                entregasMapa[key].kg += parseFloat(s.peso_kg);
-            });
-            const entregas = Object.values(entregasMapa).sort((a,b) => b.fecha > a.fecha ? 1:-1).slice(0,20);
-        %>
-        <% entregas.forEach(e => { %>
-        <tr>
-            <td><%= e.fecha %></td>
-            <td style="font-weight:bold; text-transform:capitalize;"><%= e.empleado %></td>
-            <td><small>Pesada <%= e.lote_fecha %></small></td>
-            <td><%= e.sacos.join(', ') %></td>
-            <td><strong><%= e.kg.toFixed(1) %> kg</strong></td>
-        </tr>
-        <% }); %>
-    </table>
-    <% } %>
 </div>
 
 <!-- MODAL DIVIDIR SACO -->
@@ -516,6 +529,8 @@ function actualizarPanelDespacho() {
     const count = sacosSeleccionadosGlobal.length;
     
     document.getElementById('resumen-sacos-sel').textContent = `${count} bultos = ${totalKg.toFixed(1)} kg seleccionados`;
+    const barraSel = document.getElementById('sel-barra-texto');
+    if (barraSel) barraSel.textContent = `${count} bultos = ${totalKg.toFixed(1)} kg seleccionados`;
 
     const empId = document.getElementById('sel-empleado-pic').value;
     if (empId && Array.isArray(facturasPendientes)) {
@@ -523,6 +538,15 @@ function actualizarPanelDespacho() {
         if (factura) recalcStatusPicadura(factura.picadura_kg);
     }
 }
+
+// ─── Saltar entre pestañas: los sacos se eligen en una y se despachan en otra ───
+document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ir-pestana]');
+    if (!b) return;
+    const cont = document.querySelector('[data-pestanas="bodega"]');
+    const paneles = Array.from(cont.querySelectorAll(':scope > [data-pestana]'));
+    if (cont.tabsMostrar) cont.tabsMostrar(paneles.findIndex(p => p.id === b.dataset.irPestana), true);
+});
 
 // Meta material data (Movido al inicio en V2.9.7)
 
