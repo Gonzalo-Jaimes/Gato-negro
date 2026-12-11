@@ -23,6 +23,7 @@ function query(tabla) {
         limit: () => q,
         eq: (c, v) => (filtros.push(f => String(f[c]) === String(v)), q),
         in: (c, v) => (filtros.push(f => v.includes(f[c])), q),
+        is: (c, v) => (filtros.push(f => (f[c] ?? null) === v), q),
         then(ok, mal) {
             const filas = tablas[tabla];
             const r = filas
@@ -82,6 +83,7 @@ test.beforeEach(() => {
             { id: 'cerrada', empleado_id: EMP, tipo: 'gato', cantidad: 50, presentacion: 50, recibido: 50, estado: 'completada' },
         ],
         recepciones_empaque: [],
+        liquidaciones_empaque: [],
     };
 });
 
@@ -222,4 +224,67 @@ test('anular llama a la función con la asignación', async () => {
     const r = await llamar('post', '/empacadores/anular/:id', { params: { id: ASIG } });
     assert.deepStrictEqual([llamadas[0].nombre, llamadas[0].args.p_asignacion], ['empaque_anular', ASIG]);
     assert.match(r.enviado.texto, /1\.250/);
+});
+
+// ---------- Liquidación y pago ----------
+const LIQ = '66666666-6666-4666-8666-666666666666';
+
+test('se paga $140 por caja x25 y $400 por caja x50 (un bulto: $7.000 y $10.000)', () => {
+    assert.strictEqual(calc.pago(50, 0), 7000);
+    assert.strictEqual(calc.pago(0, 25), 10000);
+    assert.strictEqual(calc.pago(2, 3), 1480);
+});
+
+test('por liquidar: suma por empacador solo las entregas sin liquidar', async () => {
+    tablas.recepciones_empaque = [
+        { id: 'r1', asignacion_id: ASIG, cajas: 27, liquidacion_id: null },
+        { id: 'r2', asignacion_id: ASIG, cajas: 23, liquidacion_id: null },
+        { id: 'r3', asignacion_id: ASIG, cajas: 99, liquidacion_id: LIQ },
+    ];
+    const r = await llamar('get', '/empacadores/recepcion');
+    assert.deepStrictEqual(r.datos.porLiquidar, [{ empleado_id: EMP, empleado: 'Ana', cajas25: 0, cajas50: 50, total: 20000 }]);
+    assert.strictEqual(r.datos.faltaPago, false);
+});
+
+test('sin la migración v4.0 la recepción sigue funcionando y avisa', async () => {
+    delete tablas.liquidaciones_empaque;
+    const r = await llamar('get', '/empacadores/recepcion');
+    assert.strictEqual(r.datos.faltaPago, true);
+    assert.strictEqual(r.datos.faltaMigracion, false);
+});
+
+test('liquidar envía el total que vio el usuario y abre el comprobante', async () => {
+    respuestaRpc = { data: { id: LIQ, total: 20000 }, error: null };
+    const r = await llamar('post', '/empacadores/liquidar', { body: { empleado_id: EMP, total: '20000' } });
+    const a = llamadas[0].args;
+    assert.deepStrictEqual([llamadas[0].nombre, a.p_empleado, a.p_total_visto, a.p_precio_25, a.p_precio_50], ['empaque_liquidar', EMP, 20000, 140, 400]);
+    assert.strictEqual(r.destino, `/empacadores/liquidacion/${LIQ}?liquidado=1`);
+});
+
+for (const [codigo, texto] of [['nada_que_liquidar', /no tiene entregas/], ['cambio_total:24000', /24\.000/]]) {
+    test(`liquidar explica el error ${codigo}`, async () => {
+        respuestaRpc = { data: null, error: { message: codigo } };
+        const r = await llamar('post', '/empacadores/liquidar', { body: { empleado_id: EMP, total: '20000' } });
+        assert.match(r.enviado.texto, texto);
+    });
+}
+
+test('pagar llama a la función y vuelve a Nómina', async () => {
+    const r = await llamar('post', '/empacadores/pagar/:id', { params: { id: LIQ } });
+    assert.deepStrictEqual([llamadas[0].nombre, llamadas[0].args.p_liquidacion], ['empaque_pagar', LIQ]);
+    assert.strictEqual(r.destino, '/nomina');
+});
+
+test('pagar dos veces la misma liquidación se rechaza', async () => {
+    respuestaRpc = { data: null, error: { message: 'ya_pagada' } };
+    const r = await llamar('post', '/empacadores/pagar/:id', { params: { id: LIQ } });
+    assert.strictEqual(r.enviado.icono, 'error');
+    assert.strictEqual(r.destino, undefined);
+});
+
+test('el comprobante muestra los precios guardados en la liquidación, no los actuales', async () => {
+    tablas.liquidaciones_empaque = [{ id: LIQ, empleado_id: EMP, cajas_25: 10, cajas_50: 0, precio_25: 100, precio_50: 300, total: 1000, estado: 'liquidado' }];
+    const r = await llamar('get', '/empacadores/liquidacion/:id', { params: { id: LIQ } });
+    assert.strictEqual(r.vista, 'finanzas/formato_liquidacion_empacador');
+    assert.deepStrictEqual([r.datos.liq.precio_25, r.datos.liq.total, r.datos.empleado.nombre], [100, 1000, 'Ana']);
 });

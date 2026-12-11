@@ -82,6 +82,39 @@
 </section>
 <% } %>
 
+<section class="emq-lista" aria-labelledby="h-liquidar" style="margin-bottom: var(--space-8);">
+    <h2 id="h-liquidar">Por liquidar</h2>
+    <% if (faltaPago) { %>
+        <div class="state state-denied" role="alert"><h3 class="state-title">Falta actualizar la base de datos</h3><p class="state-text">Para liquidar y pagar, ejecuta v4.0_pago_empacadores.sql en el SQL Editor de Supabase.</p></div>
+    <% } else if (!porLiquidar.length) { %>
+        <div class="state"><h3 class="state-title">No hay nada por liquidar</h3><p class="state-text">Las liquidaciones hechas se pagan desde <a href="/nomina">Nómina</a>.</p></div>
+    <% } else { %>
+    <p style="color: var(--text-muted);">Se paga por caja completa recibida: x25 a $<%= n(calc.PRECIO_CAJA[25]) %> y x50 a $<%= n(calc.PRECIO_CAJA[50]) %>.</p>
+    <div class="table-wrap">
+        <table class="table-cards">
+            <thead><tr><th scope="col">Empacador</th><th scope="col">Cajas x25</th><th scope="col">Cajas x50</th><th scope="col">A pagar</th><th scope="col">Acción</th></tr></thead>
+            <tbody>
+            <% porLiquidar.forEach((p) => { %>
+                <tr>
+                    <td data-label="Empacador"><%= p.empleado %></td>
+                    <td data-label="Cajas x25"><%= n(p.cajas25) %></td>
+                    <td data-label="Cajas x50"><%= n(p.cajas50) %></td>
+                    <td data-label="A pagar"><strong>$<%= n(p.total) %></strong></td>
+                    <td data-label="Acción">
+                        <form action="/empacadores/liquidar" method="POST" data-confirm="Se liquidarán las entregas de <%= p.empleado %> por $<%= n(p.total) %>. El pago se confirma después en Nómina." data-confirm-titulo="¿Liquidar?" data-confirm-ok="Sí, liquidar">
+                            <input type="hidden" name="empleado_id" value="<%= p.empleado_id %>">
+                            <input type="hidden" name="total" value="<%= p.total %>">
+                            <button type="submit" class="btn btn-primary">Liquidar</button>
+                        </form>
+                    </td>
+                </tr>
+            <% }); %>
+            </tbody>
+        </table>
+    </div>
+    <% } %>
+</section>
+
 <section class="emq-lista" aria-labelledby="h-historial">
     <h2 id="h-historial">Historial de entregas</h2>
     <% if (!historial.length) { %>

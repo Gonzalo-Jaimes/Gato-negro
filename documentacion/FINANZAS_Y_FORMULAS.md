@@ -27,7 +27,7 @@ Precios base del sistema para liquidar la nómina de los fabriquines:
 
 ## 3. Tarifas del Eslabón de Empaque y Anillado
 
-1 bulto de empaque son 1.250 tabacos. El módulo de Empaque registra producción, pero todavía no calcula pagos.
+1 bulto de empaque son 1.250 tabacos. El módulo de Empaque paga por caja completa recibida ($140 la de 25 y $400 la de 50): se liquida en la pantalla de recepción y se paga desde Nómina.
 
 - **Anillado de Tabacos:** `$12,000 COP` por cada cesta procesada. (1 Cesta de anillado equivale a 1,500 tabacos).
 - **Empaque en Bulto de 50:** `$10,000 COP` (Cada bulto de 50 trae 25 cajas).

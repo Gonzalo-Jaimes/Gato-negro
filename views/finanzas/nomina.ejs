@@ -22,6 +22,7 @@
                     <option value="fabriquin">Fabriquines</option>
                     <option value="anillador">Anilladores</option>
                     <option value="envolvedora">Envolvedoras</option>
+                    <option value="empacador">Empacadores</option>
                 </select>
             </div>
             <div>
@@ -60,7 +61,7 @@
                     <% liquidaciones.forEach(l => { %>
                         <tr class="fila-liq" data-tipo="<%= l.tipo %>" data-estado="<%= l.pagado ? 'pagado' : 'pendiente' %>" data-fecha="<%= l.fecha %>" data-total="<%= l.total %>">
                             <td style="padding: 12px; color: var(--text-muted); font-weight: bold;"><%= l.fecha %></td>
-                            <td style="padding: 12px;"><%= l.tipo === 'anillador' ? '💍 Anillador' : (l.tipo === 'envolvedora' ? '🌯 Envolvedora' : '🧵 Fabriquín') %></td>
+                            <td style="padding: 12px;"><%= { anillador: '💍 Anillador', envolvedora: '🌯 Envolvedora', empacador: '📦 Empacador' }[l.tipo] || '🧵 Fabriquín' %></td>
                             <td style="padding: 12px; font-weight: bold; text-transform: capitalize; color: var(--text-main);"><%= l.nombre %></td>
                             <td style="padding: 12px; font-size: 16px; font-weight: bold; color: var(--primary);">$<%= l.total.toLocaleString('es-CO') %> COP</td>
                             <td style="padding: 12px;">

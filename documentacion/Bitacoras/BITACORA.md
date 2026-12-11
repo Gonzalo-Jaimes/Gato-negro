@@ -1,3 +1,66 @@
+### [2026-12-10 20:30] - Migración v4.0 aplicada en Supabase
+
+**1. ¿Qué se hizo?**
+- Se aplicó `v4.0_pago_empacadores.sql` en la base de datos de producción (migración `v4_0_pago_empacadores`): tabla `liquidaciones_empaque`, columna `recepciones_empaque.liquidacion_id` y funciones `empaque_liquidar` y `empaque_pagar`.
+
+**2. ¿Cómo se hizo?**
+- Con el contenido del archivo, sin la consulta final de comprobación.
+
+**3. ¿Por qué se hizo?**
+- El usuario lo autorizó, para poder liquidar y pagar empacadores.
+
+**4. Resultado obtenido**
+- La base ya admite la liquidación y el pago. Pendiente: confirmar en git y desplegar el código.
+- Hay una entrega sin liquidar registrada por el usuario "Claude" (asignación de 1.250 tabacos en cajas x25); no se modificó.
+
+**5. Verificaciones realizadas**
+- Las dos funciones existen; 0 liquidaciones y 339 movimientos, igual que antes.
+- Desde supabase-js con la clave de la aplicación: lectura de la tabla y de la columna nuevas, y `empaque_pagar` con un id inexistente responde `ya_pagada`.
+- No probado: las pantallas contra la base real.
+
+### [2026-12-10 20:20] - Empaque: liquidación y pago de empacadores
+
+**1. ¿Qué se hizo?**
+- Los empacadores ya se pueden liquidar y pagar. En la recepción hay una sección "Por liquidar"; la liquidación genera un comprobante y se paga desde Nómina.
+- Archivos: `v4.0_pago_empacadores.sql` (nuevo), `src/routes/empacadores.js`, `src/routes/finanzas.js`, `public/js/empaque_calc.js`, `views/finanzas/formato_liquidacion_empacador.ejs` (nuevo), `views/finanzas/nomina.ejs`, `views/produccion/empaque_recepcion.ejs`, `tests/empaque.test.js`, `CLAUDE.md` y dos documentos.
+
+**2. ¿Cómo se hizo?**
+- Pago por caja completa recibida: $140 la de 25 y $400 la de 50 (tarifas de `FINANZAS_Y_FORMULAS.md`). Cada liquidación guarda los precios usados.
+- `empaque_liquidar` agrupa las entregas sin liquidar de un empacador y rechaza si el total cambió desde que se mostró. `empaque_pagar` marca la liquidación como pagada y registra la salida de dinero en el Kardex en la misma transacción.
+
+**3. ¿Por qué se hizo?**
+- El usuario pidió la liquidación y el pago de los empacadores, que habían quedado fuera.
+
+**4. Resultado obtenido**
+- Código listo. Pendiente: aplicar `v4.0_pago_empacadores.sql` en Supabase; mientras tanto la recepción avisa y todo lo demás sigue funcionando.
+
+**5. Verificaciones realizadas**
+- `tests/empaque.test.js`, `tests/liquidacion.test.js` y `tests/empleados.test.js`: 69 de 69.
+- SQL probado en Supabase con el rol `anon` dentro de una transacción deshecha: 7 comprobaciones correctas (total desactualizado, liquidar, marcar entregas, respaldo, doble liquidación, Kardex, doble pago). No quedó tabla, función ni dato.
+- Navegador con base falsa: liquidar, comprobante, Nómina y pagar.
+- No probado: las pantallas contra la base real.
+
+### [2026-12-10 20:05] - Migración v3.8 aplicada en Supabase
+
+**1. ¿Qué se hizo?**
+- Se aplicó `v3.8_cantidades_numeric.sql` en la base de datos de producción (migración `v3_8_cantidades_numeric`): `inventario.cantidad` y `movimientos.cantidad` pasaron de `real` a `numeric(14,3)`.
+
+**2. ¿Cómo se hizo?**
+- Con el bloque `DO` del archivo, sin cambios, más la recarga del esquema de la API.
+
+**3. ¿Por qué se hizo?**
+- El usuario lo pidió. `real` perdía unidades en cantidades grandes.
+
+**4. Resultado obtenido**
+- Las dos columnas son `numeric(14,3)`. `Tabacos` ahora se lee con su valor guardado, 785.068.480 (antes 785.068.000).
+- Pendiente: corregir ese valor con un conteo físico; la migración no cambia existencias.
+
+**5. Verificaciones realizadas**
+- Mismas filas (43 de inventario, 334 movimientos) y huella de cantidades idéntica antes y después.
+- Asignación y recepción de Empaque probadas con el rol `anon` sobre las columnas nuevas, en un bloque deshecho con una excepción: resultados correctos.
+- supabase-js devuelve `cantidad` como número.
+- No probado: las pantallas desplegadas contra las columnas convertidas.
+
 ### [2026-12-10 19:52] - Empaque descuenta cajas vacías; migración v3.9 aplicada en Supabase
 
 **1. ¿Qué se hizo?**

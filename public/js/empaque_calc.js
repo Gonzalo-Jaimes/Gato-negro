@@ -7,6 +7,9 @@
     'use strict';
     const TABACOS_POR_BULTO = 1250;
     const PRESENTACIONES = [25, 50];
+    // Pago por caja completa (documentacion/FINANZAS_Y_FORMULAS.md): un bulto son $7.000 en x25 y $10.000 en x50
+    const PRECIO_CAJA = { 25: 140, 50: 400 };
+    const pago = (cajas25, cajas50) => cajas25 * PRECIO_CAJA[25] + cajas50 * PRECIO_CAJA[50];
     const TIPOS = {
         gato:     { etiqueta: 'Envuelto Gato',     marca: 'Gato',     origen: 'Tabacos Envueltos (Gato)' },
         intabaca: { etiqueta: 'Envuelto Intabaca', marca: 'Intabaca', origen: 'Tabacos Envueltos (Intabaca)' },
@@ -43,5 +46,5 @@
         return partes.join(' + ');
     }
 
-    return { TABACOS_POR_BULTO, PRESENTACIONES, TIPOS, cajaVacia, entero, desglose, total, enBultos };
+    return { TABACOS_POR_BULTO, PRESENTACIONES, PRECIO_CAJA, pago, TIPOS, cajaVacia, entero, desglose, total, enBultos };
 });

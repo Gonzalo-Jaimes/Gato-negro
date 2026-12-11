@@ -1,4 +1,4 @@
-// Empaque: asignación de trabajo y recepción de producción.
+// Empaque: asignación de trabajo, recepción de producción, liquidación y pago (SQL en v4.0_pago_empacadores.sql).
 // El inventario y el Kardex se mueven dentro de las funciones SQL de v3.9_empaque.sql (todo o nada).
 const express = require('express');
 const crypto = require('crypto');
@@ -11,7 +11,7 @@ const ASIGNAR = '/despachos_empaque';
 const RECIBIR = '/empacadores/recepcion';
 const ABIERTA = ['pendiente', 'parcial'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SIN_MIGRACION = 'Falta ejecutar v3.9_empaque.sql en el SQL Editor de Supabase. No se guardó nada.';
+const sinMigracion = archivo => `Falta ejecutar ${archivo} en el SQL Editor de Supabase. No se guardó nada.`;
 
 const num = n => Number(n).toLocaleString('es-CO');
 // mostrarAlerta pinta el texto como HTML: los nombres escritos por personas se escapan
@@ -20,8 +20,8 @@ const faltaTabla = e => !!e && (e.code === 'PGRST205' || e.code === '42P01');
 const faltaFuncion = e => !!e && (e.code === 'PGRST202' || /could not find the function/i.test(e.message || ''));
 
 // Mensajes para los errores que lanzan las funciones SQL ('codigo' o 'codigo:dato')
-function explicar(error) {
-    if (faltaFuncion(error)) return SIN_MIGRACION;
+function explicar(error, archivo = 'v3.9_empaque.sql') {
+    if (faltaFuncion(error)) return sinMigracion(archivo);
     const [, codigo, dato] = /^([a-z_]+)(?::(-?[\d.]+))?/.exec(error.message || '') || [];
     const mensajes = {
         sin_cajas: `No hay suficientes cajas vacías de esa marca y presentación: quedan ${num(dato)}. Ingrésalas en el Kardex, categoría Insumos.`,
@@ -31,6 +31,9 @@ function explicar(error) {
         asignacion_cerrada: 'Esa asignación ya está completada o anulada.',
         asignacion_no_existe: 'La asignación no existe.',
         empleado_invalido: 'El empleado elegido no es un empacador activo.',
+        nada_que_liquidar: 'Ese empacador no tiene entregas por liquidar.',
+        cambio_total: `Las entregas cambiaron mientras tanto: ahora son $${num(dato)}. Revisa el valor y liquida de nuevo.`,
+        ya_pagada: 'Esa liquidación ya estaba pagada. No se registró otro pago.',
     };
     return mensajes[codigo] || 'No se pudo guardar: ' + esc(error.message || 'error desconocido') + '.';
 }
@@ -137,7 +140,12 @@ router.get(RECIBIR, isAdmin, async (req, res) => {
         if (rec.error && !faltaTabla(rec.error)) throw rec.error;
         const porId = new Map(asignaciones.map(a => [a.id, a]));
         const historial = (rec.data || []).map(r => ({ ...r, asignacion: porId.get(r.asignacion_id) || {} }));
-        res.render('produccion/empaque_recepcion', { abiertas, historial, faltaMigracion: faltaMigracion || faltaTabla(rec.error), calc, clave: crypto.randomUUID() });
+        const falta = faltaMigracion || faltaTabla(rec.error);
+        const liq = await supabase.from('liquidaciones_empaque').select('id').limit(1);
+        if (liq.error && !faltaTabla(liq.error)) throw liq.error;
+        const faltaPago = faltaTabla(liq.error);
+        const porLiquidar = falta || faltaPago ? [] : await leerPorLiquidar(porId);
+        res.render('produccion/empaque_recepcion', { abiertas, historial, porLiquidar, faltaPago, faltaMigracion: falta, calc, clave: crypto.randomUUID() });
     } catch (e) {
         console.error('[empaque recepción]', e);
         res.status(500).send('Error interno en Empaque.');
@@ -171,6 +179,86 @@ router.post('/empacadores/recibir', isAdmin, async (req, res) => {
     } catch (e) {
         console.error('[empaque recibir]', e);
         fallo(res, 'Ocurrió un error inesperado. Revisa el historial antes de repetir.', RECIBIR);
+    }
+});
+
+// ---------------- LIQUIDACIÓN Y PAGO ----------------
+
+// Cajas recibidas y todavía sin liquidar, sumadas por empacador
+async function leerPorLiquidar(asignaciones) {
+    const { data, error } = await supabase.from('recepciones_empaque').select('*').is('liquidacion_id', null);
+    if (error) throw error;
+    const suma = new Map();
+    (data || []).forEach(r => {
+        const a = asignaciones.get(r.asignacion_id);
+        if (!a) return;
+        const s = suma.get(a.empleado_id) || { empleado_id: a.empleado_id, empleado: a.empleado, cajas25: 0, cajas50: 0 };
+        s['cajas' + a.presentacion] += r.cajas;
+        suma.set(a.empleado_id, s);
+    });
+    return [...suma.values()]
+        .map(s => ({ ...s, total: calc.pago(s.cajas25, s.cajas50) }))
+        .filter(s => s.total > 0)
+        .sort((x, y) => x.empleado.localeCompare(y.empleado));
+}
+
+router.post('/empacadores/liquidar', isAdmin, async (req, res) => {
+    const { empleado_id } = req.body;
+    const total = calc.entero(req.body.total);
+    if (!UUID.test(empleado_id || '') || !total) return fallo(res, 'Recarga la página e inténtalo de nuevo.', RECIBIR);
+    try {
+        const tiempo = obtenerHoraColombia();
+        const { data, error } = await supabase.rpc('empaque_liquidar', {
+            p_empleado: empleado_id, p_precio_25: calc.PRECIO_CAJA[25], p_precio_50: calc.PRECIO_CAJA[50], p_total_visto: total,
+            p_usuario: req.session.usuario || 'Admin', p_fecha: tiempo.fecha, p_hora: tiempo.hora,
+        });
+        if (error) return fallo(res, explicar(error, 'v4.0_pago_empacadores.sql'), RECIBIR);
+        res.redirect(`/empacadores/liquidacion/${data.id}?liquidado=1`);
+    } catch (e) {
+        console.error('[empaque liquidar]', e);
+        fallo(res, 'Ocurrió un error inesperado. Revisa Nómina antes de repetir.', RECIBIR);
+    }
+});
+
+router.get('/empacadores/liquidacion/:id', isAdmin, async (req, res) => {
+    if (!UUID.test(req.params.id)) return res.redirect('/nomina');
+    try {
+        const { data: filas, error } = await supabase.from('liquidaciones_empaque').select('*').eq('id', req.params.id);
+        if (error) throw error;
+        const liq = (filas || [])[0];
+        if (!liq) return res.redirect('/nomina');
+        const { asignaciones } = await leerEmpaque();
+        const porId = new Map(asignaciones.map(a => [a.id, a]));
+        const [emp, rec] = await Promise.all([
+            supabase.from('empleados_empacadores').select('*').eq('id', liq.empleado_id),
+            supabase.from('recepciones_empaque').select('*').eq('liquidacion_id', liq.id).order('created_at'),
+        ]);
+        if (emp.error) throw emp.error;
+        if (rec.error) throw rec.error;
+        res.render('finanzas/formato_liquidacion_empacador', {
+            liq,
+            empleado: (emp.data || [])[0] || { nombre: 'Empacador eliminado' },
+            entregas: (rec.data || []).map(r => ({ ...r, asignacion: porId.get(r.asignacion_id) || {} })),
+            liquidadoAhora: !!(req.query && req.query.liquidado === '1'),
+        });
+    } catch (e) {
+        console.error('[empaque comprobante]', e);
+        res.status(500).send('Error interno en Empaque.');
+    }
+});
+
+router.post('/empacadores/pagar/:id', isAdmin, async (req, res) => {
+    if (!UUID.test(req.params.id)) return fallo(res, 'La liquidación no existe.', '/nomina');
+    try {
+        const tiempo = obtenerHoraColombia();
+        const { error } = await supabase.rpc('empaque_pagar', {
+            p_liquidacion: req.params.id, p_usuario: req.session.usuario || 'Admin', p_fecha: tiempo.fecha, p_hora: tiempo.hora,
+        });
+        if (error) return fallo(res, explicar(error, 'v4.0_pago_empacadores.sql'), '/nomina');
+        res.redirect('/nomina');
+    } catch (e) {
+        console.error('[empaque pagar]', e);
+        fallo(res, 'Ocurrió un error inesperado. Revisa Nómina antes de repetir.', '/nomina');
     }
 });
 

@@ -50,7 +50,7 @@ The actual flow in code is Fabriquines → Anilladores → Envolvedoras → Empa
 | Fabriquín | `recepcion_diaria` | `produccion.js`, `finanzas.js` | `src/lib/liquidacion.js` |
 | Anillador | `recepcion_diaria_anilladores` | `anilladores.js` | `totalesAnillador` |
 | Envolvedora | `recepcion_envolvedoras` | `operario.js` | `totalesEnvolvedora` |
-| Empacador | `asignaciones_empaque`, `recepciones_empaque` (not a weekly sheet) | `empacadores.js` | none yet |
+| Empacador | `asignaciones_empaque`, `recepciones_empaque` (not a weekly sheet) | `empacadores.js` | `pago` in `public/js/empaque_calc.js`, per box received |
 
 For the first three, a sheet goes `pendiente` → `liquidado` (production counted into stock, receipt printable) → `pagado_y_archivado` (paid from `/nomina`). `GET /nomina` in `finanzas.js` merges all three tables and **recomputes the anillador and envolvedora totals inline**, so a change to those formulas must be made in both places.
 
@@ -58,7 +58,7 @@ Worker roles, their tables and their code prefixes (F01, A01, E01, P01) are defi
 
 `UI.form` only sends the fields listed in its `campos`; a field without a rule is silently dropped.
 
-Packing is the exception to the weekly-sheet flow: work is assigned (discounting `Tabacos Envueltos (marca)` and the empty boxes `Cajas Vacías x25/x50 (marca)`) and received in parts into `Cajas de 25/50 (marca)`. Stock and Kardex move inside the SQL functions of `v3.9_empaque.sql`; the unit rules (1 bulto = 1250) live in both that file and `public/js/empaque_calc.js`.
+Packing is the exception to the weekly-sheet flow: work is assigned (discounting `Tabacos Envueltos (marca)` and the empty boxes `Cajas Vacías x25/x50 (marca)`) and received in parts into `Cajas de 25/50 (marca)`. Stock and Kardex move inside the SQL functions of `v3.9_empaque.sql`; the unit rules (1 bulto = 1250) live in both that file and `public/js/empaque_calc.js`. Settlement and payment (`v4.0_pago_empacadores.sql`) group unsettled receptions into `liquidaciones_empaque`, listed in `/nomina`.
 
 Elsewhere there are no DB transactions: multi-step operations are sequential Supabase calls. supabase-js returns `{ error }` instead of throwing, so check it before the next write. To guard against double submits, change state with a conditional update first (`.eq('estado', 'pendiente').select('id')`, see `/liquidar_envolvedora/:id`).
 

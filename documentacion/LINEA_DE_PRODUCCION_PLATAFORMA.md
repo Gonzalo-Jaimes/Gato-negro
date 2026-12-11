@@ -125,6 +125,7 @@ El último eslabón toma el **tabaco envuelto** y lo sella en **cajas de 25 o de
 * **Paso 5.1 — Asignación:** se elige el empacador, el tipo (**Envuelto Gato** o **Envuelto Intabaca**), la cantidad de tabacos y la presentación. El sistema muestra bultos y cajas, y descuenta `Tabacos Envueltos (Marca)` y las cajas vacías que se van a llenar, con sus `SALIDA` en el Kardex. Sin tabaco o sin cajas vacías suficientes no se asigna.
 * **Paso 5.2 — Recepción:** sobre una asignación abierta se registran bultos y tabacos adicionales. Se admiten entregas parciales; las cajas completas entran a `Cajas de 25/50 (Marca)`. Recibir más de lo asignado exige autorizarlo y escribir el motivo. Al completarse, los tabacos que no llenan una caja vuelven al inventario de origen.
 * **Anular** una asignación devuelve al inventario el tabaco que no haya quedado en cajas y las cajas vacías sin usar.
+* **Paso 5.3 — Liquidación y pago:** en la pantalla de recepción, **Por liquidar** suma las cajas recibidas de cada empacador ($140 la de 25, $400 la de 50). Al liquidar sale el comprobante y el pago se confirma en `/nomina`, que lo registra en el Kardex.
 * **Cajas vacías (insumo):** se ingresan desde el Kardex, categoría Insumos: `Cajas Vacías x25` y `x50`, de Gato e Intabaca. Hay que ingresarlas antes de asignar trabajo.
 
 ---
@@ -157,4 +158,4 @@ Siguiendo el caso real operativo de la fábrica:
 | **2. Recepción Tabaco** | Fabriquín | `/recepcion_diaria`, `/liquidar_semana/:id` | `fabriquines_diario.ejs` | `recepcion_diaria`, `produccion_fabriquines` |
 | **3. Anillado** | Anillador | `/anilladores/despacho`, `/anilladores/recepcion` | `anilladores_despacho.ejs`, `anilladores_recepcion.ejs` | `empleados_anilladores`, `recepcion_diaria_anilladores`, `tareas_anilladores` |
 | **4. Envoltura** | Envolvedora | `/envolvedoras/despacho`, `/envolvedoras/control` | `envolvedoras_despacho.ejs`, `envolvedoras_control.ejs` | `empleados_envolvedoras`, `recepcion_envolvedoras` |
-| **5. Empaquetado** | Empacador | `/empacadores/recepcion`, `/despachos_empaque` | `empaque_recepcion.ejs`, `empaque_despacho.ejs` | `empleados_empacadores`, `asignaciones_empaque`, `recepciones_empaque` |
+| **5. Empaquetado** | Empacador | `/empacadores/recepcion`, `/despachos_empaque` | `empaque_recepcion.ejs`, `empaque_despacho.ejs` | `empleados_empacadores`, `asignaciones_empaque`, `recepciones_empaque`, `liquidaciones_empaque` |
