@@ -132,7 +132,7 @@ router.post('/agregar_inventario', isAdmin, async (req, res) => {
 });
 
 router.post('/restar_inventario', isAdmin, async (req, res) => {
-    const { material_id, cantidad_salida, descripcion_salida, nombre_material } = req.body;
+    const { material_id, cantidad_salida, descripcion_salida } = req.body;
     const cantNum = parseFloat(cantidad_salida);
     
     const { data: existente } = await supabase.from('inventario').select('*').eq('id', material_id).single();
@@ -140,13 +140,13 @@ router.post('/restar_inventario', isAdmin, async (req, res) => {
     if (existente && existente.cantidad >= cantNum) {
         await supabase.from('inventario').update({ cantidad: existente.cantidad - cantNum }).eq('id', existente.id);
         const tiempo = obtenerHoraColombia();
-        await registrarAuditoria(req, 'INVENTARIO', 'SALIDA', { material: nombre_material, cantidad: cantNum });
+        await registrarAuditoria(req, 'INVENTARIO', 'SALIDA', { material: existente.material, cantidad: cantNum });
 
         await supabase.from('movimientos').insert([{
             fecha: tiempo.fecha,
             hora: tiempo.hora,
             tipo_movimiento: 'SALIDA',
-            material: nombre_material,
+            material: existente.material,
             cantidad: cantNum,
             usuario: req.session.usuario || 'Admin',
             descripcion: descripcion_salida || 'Salida a producción / Despacho'
@@ -410,7 +410,7 @@ router.get('/eliminar_inventario/:id', isAdmin, async (req, res) => {
 });
 
 router.post('/registrar_venta', isAdmin, async (req, res) => {
-    const { material_id, cantidad_vendida, valor_venta, nombre_material } = req.body;
+    const { material_id, cantidad_vendida, valor_venta } = req.body;
     const cantNum = parseFloat(cantidad_vendida);
     const valorNum = parseInt(valor_venta) || 0;
     
@@ -425,7 +425,7 @@ router.post('/registrar_venta', isAdmin, async (req, res) => {
             fecha: tiempo.fecha,
             hora: tiempo.hora,
             tipo_movimiento: 'SALIDA',
-            material: nombre_material,
+            material: existente.material,
             cantidad: cantNum,
             usuario: req.session.usuario || 'Admin',
             descripcion: `[VENTA] $${valorNum.toLocaleString('es-CO')} COP`

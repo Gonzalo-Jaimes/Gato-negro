@@ -1,97 +1,176 @@
+// Empaque: asignación de trabajo y recepción de producción.
+// El inventario y el Kardex se mueven dentro de las funciones SQL de v3.9_empaque.sql (todo o nada).
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const { supabase, mostrarAlerta, obtenerHoraColombia } = require('../lib/shared');
 const { isAdmin } = require('../lib/middleware');
+const calc = require('../../public/js/empaque_calc');
 
-// ---------------- RECEPCIÓN (SEMANAL) ----------------
-router.get('/empacadores/recepcion', isAdmin, async (req, res) => {
-    try {
-        // Obtenemos todos los empleados que puedan empacar
-        // (Por ahora tomamos de anilladores ya que comparten roles, 
-        // pero podemos filtrarlos por una columna o simplemente mostrar todos)
-        const { data: empleados } = await supabase.from('empleados_empacadores').select('*').order('nombre');
-        
-        const { data: registros } = await supabase.from('recepcion_empacadores').select('*').eq('estado', 'pendiente');
-        
-        res.render('produccion/empaque_recepcion', { 
-            empleados: empleados || [],
-            registros: registros || []
-        });
-    } catch (err) {
-        console.error("Error en recepción empacadores:", err);
-        res.status(500).send("Error interno.");
-    }
-});
+const ASIGNAR = '/despachos_empaque';
+const RECIBIR = '/empacadores/recepcion';
+const ABIERTA = ['pendiente', 'parcial'];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SIN_MIGRACION = 'Falta ejecutar v3.9_empaque.sql en el SQL Editor de Supabase. No se guardó nada.';
 
-// ---------------- RECEPCIÓN (GUARDAR DIARIO) ----------------
-router.post('/empacadores/recepcion_guardar', isAdmin, async (req, res) => {
-    const { empleado_id, registro_id } = req.body;
-    const tiempo = obtenerHoraColombia();
+const num = n => Number(n).toLocaleString('es-CO');
+// mostrarAlerta pinta el texto como HTML: los nombres escritos por personas se escapan
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const faltaTabla = e => !!e && (e.code === 'PGRST205' || e.code === '42P01');
+const faltaFuncion = e => !!e && (e.code === 'PGRST202' || /could not find the function/i.test(e.message || ''));
 
-    const campos = {
-        empleado_id,
-        lun_bultos_25: parseInt(req.body.lun_bultos_25) || 0, mar_bultos_25: parseInt(req.body.mar_bultos_25) || 0,
-        mie_bultos_25: parseInt(req.body.mie_bultos_25) || 0, jue_bultos_25: parseInt(req.body.jue_bultos_25) || 0,
-        vie_bultos_25: parseInt(req.body.vie_bultos_25) || 0, sab_bultos_25: parseInt(req.body.sab_bultos_25) || 0,
-        lun_bultos_50: parseInt(req.body.lun_bultos_50) || 0, mar_bultos_50: parseInt(req.body.mar_bultos_50) || 0,
-        mie_bultos_50: parseInt(req.body.mie_bultos_50) || 0, jue_bultos_50: parseInt(req.body.jue_bultos_50) || 0,
-        vie_bultos_50: parseInt(req.body.vie_bultos_50) || 0, sab_bultos_50: parseInt(req.body.sab_bultos_50) || 0,
-        lun_cajas_25: parseInt(req.body.lun_cajas_25) || 0, mar_cajas_25: parseInt(req.body.mar_cajas_25) || 0,
-        mie_cajas_25: parseInt(req.body.mie_cajas_25) || 0, jue_cajas_25: parseInt(req.body.jue_cajas_25) || 0,
-        vie_cajas_25: parseInt(req.body.vie_cajas_25) || 0, sab_cajas_25: parseInt(req.body.sab_cajas_25) || 0,
-        lun_cajas_50: parseInt(req.body.lun_cajas_50) || 0, mar_cajas_50: parseInt(req.body.mar_cajas_50) || 0,
-        mie_cajas_50: parseInt(req.body.mie_cajas_50) || 0, jue_cajas_50: parseInt(req.body.jue_cajas_50) || 0,
-        vie_cajas_50: parseInt(req.body.vie_cajas_50) || 0, sab_cajas_50: parseInt(req.body.sab_cajas_50) || 0,
-        precio_bulto_25: parseInt(req.body.precio_bulto_25) || 11, // Equivalente a 11000 por millar
-        precio_bulto_50: parseInt(req.body.precio_bulto_50) || 11,
-        estado: 'pendiente'
+// Mensajes para los errores que lanzan las funciones SQL ('codigo' o 'codigo:dato')
+function explicar(error) {
+    if (faltaFuncion(error)) return SIN_MIGRACION;
+    const [, codigo, dato] = /^([a-z_]+)(?::(-?[\d.]+))?/.exec(error.message || '') || [];
+    const mensajes = {
+        sin_cajas: `No hay suficientes cajas vacías de esa marca y presentación: quedan ${num(dato)}. Ingrésalas en el Kardex, categoría Insumos.`,
+        stock_insuficiente: `No hay suficiente tabaco envuelto en inventario: quedan ${num(dato)}.`,
+        excede_pendiente: `La entrega supera lo pendiente (${num(dato)} tabacos). Si es correcta, marca la casilla para autorizar el exceso y escribe el motivo.`,
+        falta_motivo: 'Escribe el motivo por el que se recibe más de lo asignado.',
+        asignacion_cerrada: 'Esa asignación ya está completada o anulada.',
+        asignacion_no_existe: 'La asignación no existe.',
+        empleado_invalido: 'El empleado elegido no es un empacador activo.',
     };
+    return mensajes[codigo] || 'No se pudo guardar: ' + esc(error.message || 'error desconocido') + '.';
+}
 
+const fallo = (res, texto, vuelta) => res.send(mostrarAlerta('No se pudo guardar', texto, 'error', vuelta));
+
+// Asignaciones y empacadores, con el nombre y lo pendiente ya resueltos
+async function leerEmpaque() {
+    const [emp, asig] = await Promise.all([
+        supabase.from('empleados_empacadores').select('*').order('nombre'),
+        supabase.from('asignaciones_empaque').select('*').order('created_at', { ascending: false }),
+    ]);
+    if (emp.error) throw emp.error;
+    if (asig.error && !faltaTabla(asig.error)) throw asig.error;
+    const nombres = new Map((emp.data || []).map(e => [e.id, e.nombre]));
+    const asignaciones = (asig.data || []).map(a => ({
+        ...a,
+        empleado: nombres.get(a.empleado_id) || 'Empacador eliminado',
+        etiqueta: calc.TIPOS[a.tipo] ? calc.TIPOS[a.tipo].etiqueta : a.tipo,
+        pendiente: Math.max(a.cantidad - a.recibido, 0),
+    }));
+    return {
+        empleados: (emp.data || []).filter(e => e.estado !== false),
+        asignaciones,
+        abiertas: asignaciones.filter(a => ABIERTA.includes(a.estado)),
+        faltaMigracion: faltaTabla(asig.error),
+    };
+}
+
+// ---------------- ASIGNACIÓN DE TRABAJO ----------------
+
+router.get(ASIGNAR, isAdmin, async (req, res) => {
     try {
-        if (registro_id && registro_id !== '') {
-            await supabase.from('recepcion_empacadores').update(campos).eq('id', registro_id);
-        } else {
-            campos.semana_inicio = tiempo.fecha;
-            await supabase.from('recepcion_empacadores').insert([campos]);
-        }
-        res.redirect('/empacadores/recepcion');
-    } catch(e) {
-        console.error(e);
-        res.send(mostrarAlerta('Error', 'Fallo al guardar recepción de empacadores', 'error'));
+        const { empleados, abiertas, faltaMigracion } = await leerEmpaque();
+        const materiales = Object.values(calc.TIPOS).flatMap(t => [t.origen, ...calc.PRESENTACIONES.map(p => calc.cajaVacia(p, t.marca))]);
+        const { data: inv, error } = await supabase.from('inventario').select('material, cantidad').in('material', materiales);
+        if (error) throw error;
+        const hay = material => Number(((inv || []).find(i => i.material === material) || {}).cantidad || 0);
+        const disponibles = {}, cajasVacias = {};
+        Object.entries(calc.TIPOS).forEach(([tipo, t]) => {
+            disponibles[tipo] = hay(t.origen);
+            cajasVacias[tipo] = {};
+            calc.PRESENTACIONES.forEach(p => { cajasVacias[tipo][p] = hay(calc.cajaVacia(p, t.marca)); });
+        });
+        res.render('produccion/empaque_despacho', { empleados, abiertas, disponibles, cajasVacias, faltaMigracion, calc, clave: crypto.randomUUID() });
+    } catch (e) {
+        console.error('[empaque asignación]', e);
+        res.status(500).send('Error interno en Empaque.');
     }
 });
 
-// ---------------- LIQUIDAR SEMANA ----------------
-router.post('/empacadores/liquidar_semana/:id', isAdmin, async (req, res) => {
-    const regId = req.params.id;
-    const tiempo = obtenerHoraColombia();
-    
+router.post('/empacadores/asignar', isAdmin, async (req, res) => {
+    const { empleado_id, tipo, clave } = req.body;
+    const cantidad = calc.entero(req.body.cantidad);
+    const presentacion = Number(req.body.presentacion);
+
+    if (!calc.TIPOS[tipo]) return fallo(res, 'Elige el tipo de tabaco.', ASIGNAR);
+    if (!cantidad) return fallo(res, 'La cantidad debe ser un número entero de tabacos, mayor que cero.', ASIGNAR);
+    if (!calc.PRESENTACIONES.includes(presentacion)) return fallo(res, 'Elige cajas x25 o cajas x50.', ASIGNAR);
+    if (!UUID.test(clave || '')) return fallo(res, 'El formulario venció. Recarga la página e inténtalo de nuevo.', ASIGNAR);
+
     try {
-        const { data: reg } = await supabase.from('recepcion_empacadores').select('*, empleados_empacadores(*)').eq('id', regId).single();
-        if (!reg) return res.send(mostrarAlerta('Error', 'Registro no encontrado.', 'error'));
-        
-        const emp = reg.empleados_empacadores;
-        
-        const totalBultos25 = reg.lun_bultos_25 + reg.mar_bultos_25 + reg.mie_bultos_25 + reg.jue_bultos_25 + reg.vie_bultos_25 + reg.sab_bultos_25;
-        const totalBultos50 = reg.lun_bultos_50 + reg.mar_bultos_50 + reg.mie_bultos_50 + reg.jue_bultos_50 + reg.vie_bultos_50 + reg.sab_bultos_50;
-        
-        const totalCajas25 = (reg.lun_cajas_25||0) + (reg.mar_cajas_25||0) + (reg.mie_cajas_25||0) + (reg.jue_cajas_25||0) + (reg.vie_cajas_25||0) + (reg.sab_cajas_25||0);
-        const totalCajas50 = (reg.lun_cajas_50||0) + (reg.mar_cajas_50||0) + (reg.mie_cajas_50||0) + (reg.jue_cajas_50||0) + (reg.vie_cajas_50||0) + (reg.sab_cajas_50||0);
-        
-        // 1 bulto 25 = 2100 tabacos (84 cajas de 25)
-        // 1 bulto 50 = 2100 tabacos (42 cajas de 50)
-        // 1 caja 25 = 25 tabacos
-        // 1 caja 50 = 50 tabacos
-        const totalTabacos = (totalBultos25 * 2100) + (totalBultos50 * 2100) + (totalCajas25 * 25) + (totalCajas50 * 50);
+        const { data: empacadores, error: eEmp } = await supabase.from('empleados_empacadores').select('*').eq('id', empleado_id || '');
+        const emp = (empacadores || []).find(e => e.estado !== false);
+        if (eEmp || !emp) return fallo(res, 'Elige un empacador activo de la lista.', ASIGNAR);
 
-        // Por ahora, solo lo marcamos liquidado.
-        
-        await supabase.from('recepcion_empacadores').update({ estado: 'liquidado' }).eq('id', regId);
+        const tiempo = obtenerHoraColombia();
+        const { data, error } = await supabase.rpc('empaque_asignar', {
+            p_empleado: emp.id, p_tipo: tipo, p_cantidad: cantidad, p_presentacion: presentacion,
+            p_usuario: req.session.usuario || 'Admin', p_fecha: tiempo.fecha, p_hora: tiempo.hora, p_clave: clave,
+        });
+        if (error) return fallo(res, explicar(error), ASIGNAR);
+        if (data && data.repetida) return res.send(mostrarAlerta('Ya estaba registrada', 'Esa asignación ya se había guardado; no se descontó inventario otra vez.', 'info', ASIGNAR));
 
-        res.send(mostrarAlerta('Éxito', `Semana liquidada correctamente para ${emp.nombre}. Total: ${totalTabacos.toLocaleString('es-CO')} tabacos.`, 'success', '/empacadores/recepcion'));
-    } catch(e) {
-        console.error(e);
-        res.send(mostrarAlerta('Error', 'Fallo al liquidar', 'error'));
+        const d = calc.desglose(cantidad, presentacion);
+        res.send(mostrarAlerta('Trabajo asignado', `${esc(emp.nombre)}: ${num(cantidad)} tabacos (${calc.TIPOS[tipo].etiqueta}) en ${num(d.cajas)} cajas x${presentacion}${d.excedente ? ` y ${d.excedente} tabacos que no completan caja` : ''}.`, 'success', ASIGNAR));
+    } catch (e) {
+        console.error('[empaque asignar]', e);
+        fallo(res, 'Ocurrió un error inesperado. Revisa las asignaciones antes de repetir.', ASIGNAR);
+    }
+});
+
+router.post('/empacadores/anular/:id', isAdmin, async (req, res) => {
+    if (!UUID.test(req.params.id)) return fallo(res, 'La asignación no existe.', ASIGNAR);
+    try {
+        const tiempo = obtenerHoraColombia();
+        const { data, error } = await supabase.rpc('empaque_anular', {
+            p_asignacion: req.params.id, p_usuario: req.session.usuario || 'Admin', p_fecha: tiempo.fecha, p_hora: tiempo.hora,
+        });
+        if (error) return fallo(res, explicar(error), ASIGNAR);
+        res.send(mostrarAlerta('Asignación anulada', `Volvieron al inventario ${num(data.devuelto)} tabacos y ${num(data.cajas || 0)} cajas vacías.`, 'success', ASIGNAR));
+    } catch (e) {
+        console.error('[empaque anular]', e);
+        fallo(res, 'Ocurrió un error inesperado.', ASIGNAR);
+    }
+});
+
+// ---------------- RECEPCIÓN DE PRODUCCIÓN ----------------
+
+router.get(RECIBIR, isAdmin, async (req, res) => {
+    try {
+        const { asignaciones, abiertas, faltaMigracion } = await leerEmpaque();
+        const rec = await supabase.from('recepciones_empaque').select('*').order('created_at', { ascending: false }).limit(200);
+        if (rec.error && !faltaTabla(rec.error)) throw rec.error;
+        const porId = new Map(asignaciones.map(a => [a.id, a]));
+        const historial = (rec.data || []).map(r => ({ ...r, asignacion: porId.get(r.asignacion_id) || {} }));
+        res.render('produccion/empaque_recepcion', { abiertas, historial, faltaMigracion: faltaMigracion || faltaTabla(rec.error), calc, clave: crypto.randomUUID() });
+    } catch (e) {
+        console.error('[empaque recepción]', e);
+        res.status(500).send('Error interno en Empaque.');
+    }
+});
+
+router.post('/empacadores/recibir', isAdmin, async (req, res) => {
+    const { asignacion_id, clave } = req.body;
+    const bultos = calc.entero(req.body.bultos);
+    const sueltos = calc.entero(req.body.sueltos);
+    const permitirExceso = !!req.body.permitir_exceso;
+    const motivo = String(req.body.motivo || '').trim().slice(0, 200);
+
+    if (!UUID.test(asignacion_id || '')) return fallo(res, 'Elige la asignación que estás recibiendo.', RECIBIR);
+    if (bultos === null || sueltos === null || calc.total(bultos, sueltos) <= 0) return fallo(res, 'Escribe bultos o tabacos recibidos, en números enteros.', RECIBIR);
+    if (permitirExceso && !motivo) return fallo(res, explicar({ message: 'falta_motivo' }), RECIBIR);
+    if (!UUID.test(clave || '')) return fallo(res, 'El formulario venció. Recarga la página e inténtalo de nuevo.', RECIBIR);
+
+    try {
+        const tiempo = obtenerHoraColombia();
+        const { data, error } = await supabase.rpc('empaque_recibir', {
+            p_asignacion: asignacion_id, p_bultos: bultos, p_sueltos: sueltos, p_permitir_exceso: permitirExceso, p_motivo: motivo,
+            p_usuario: req.session.usuario || 'Admin', p_fecha: tiempo.fecha, p_hora: tiempo.hora, p_clave: clave,
+        });
+        if (error) return fallo(res, explicar(error), RECIBIR);
+        if (data && data.repetida) return res.send(mostrarAlerta('Ya estaba registrada', 'Esa entrega ya se había guardado; no se sumó otra vez.', 'info', RECIBIR));
+
+        const resto = data && data.pendiente ? ` Quedan ${num(data.pendiente)} tabacos pendientes.` : ' La asignación quedó completada.';
+        const sobrante = data && data.sobrante ? ` ${data.sobrante} tabacos que no completan caja volvieron al inventario.` : '';
+        res.send(mostrarAlerta('Entrega recibida', `${num(calc.total(bultos, sueltos))} tabacos registrados.${resto}${sobrante}`, 'success', RECIBIR));
+    } catch (e) {
+        console.error('[empaque recibir]', e);
+        fallo(res, 'Ocurrió un error inesperado. Revisa el historial antes de repetir.', RECIBIR);
     }
 });
 

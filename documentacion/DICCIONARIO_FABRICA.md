@@ -56,8 +56,7 @@ Inventario Global: se actualiza automáticamente en cada etapa
 
 ## Empaque y Logística de Despacho
 
-- **Bulto de 25:** 84 cajas × 25 tabacos = **2,100 tabacos** por bulto
-- **Bulto de 50:** 42 cajas × 50 tabacos = **2,100 tabacos** por bulto
+- **Bulto:** **1.250 tabacos**, en 50 cajas de 25 o en 25 cajas de 50
 - **Capacidad del Camión:** 220 bultos máximo
-- **Carga típica de viaje:** 180 bultos×50 + 30 bultos×25 = 210 bultos = **441,000 tabacos**
+- **Carga típica de viaje:** 180 bultos×50 + 30 bultos×25 = 210 bultos = **262.500 tabacos**
 - **Marcas producidas:** Gato Negro e Intabaca (mismo proceso, diferentes anillos/vitolas)

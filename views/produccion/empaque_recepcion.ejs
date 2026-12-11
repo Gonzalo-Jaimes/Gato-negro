@@ -1,160 +1,172 @@
 <%- include('../partials/header') %>
+<% const n = (v) => Number(v).toLocaleString('es-CO'); %>
 
 <style>
-    .badge-pendiente { font-size: 11px; font-weight: bold; padding: 2px 8px; border-radius: 10px; display: inline-block; }
-    .badge-pendiente.rojo  { background: var(--danger-soft); color: var(--danger); }
-    .badge-pendiente.verde { background: var(--success-soft); color: var(--success); }
-    .inp-dia { width: 100%; padding: 5px; text-align: center; border: 1px solid var(--border-color); border-radius: 4px; background: transparent; color: var(--text-main); font-size: 13px; box-sizing: border-box; }
-    .inp-dia:focus { outline: 2px solid var(--primary); }
+    .emq-form { max-width: 640px; padding: var(--space-5); margin-bottom: var(--space-8); border-top: 4px solid var(--success); }
+    .emq-form h2, .emq-lista h2 { font-size: var(--text-lg); margin-bottom: var(--space-4); }
+    .emq-resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
+    .emq-fila { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+    .emq-check { display: flex; gap: var(--space-2); align-items: flex-start; margin-bottom: var(--space-3); }
+    .emq-check input { width: auto; margin-top: 0.25em; }
+    .emq-alerta { margin-bottom: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--danger-soft); border: 1px solid var(--danger); }
 </style>
 
-<div style="margin-bottom: 20px;">
-    <h1 style="margin: 0; color: var(--text-main);">📦 Recepción Diaria de Empacadores</h1>
-    <p style="color: var(--text-muted); margin-top: 5px;">Guarda los avances diarios. 1 Bulto = 2,100 tabacos | 1 Caja 25 = 25 tabacos | 1 Caja 50 = 50 tabacos.</p>
-</div>
+<h1>📥 Empaque: recepción de producción</h1>
+<p style="color: var(--text-muted);">Registra lo que entrega el empacador. Puede entregar por partes. 1 bulto = <%= n(calc.TABACOS_POR_BULTO) %> tabacos.</p>
 
-<!-- BARRA DE BÚSQUEDA -->
-<div style="margin-bottom: 20px;">
-    <input type="text" id="buscar-emp" placeholder="🔍 Buscar empacador por nombre..."
-           oninput="filtrarTarjetas('buscar-emp', '.tarjeta-emp')"
-           style="width: 100%; max-width: 460px; padding: 10px 16px; border: 2px solid var(--border-color); border-radius: 10px; font-size: 14px; background: var(--bg-card); color: var(--text-main); box-sizing: border-box;">
-    <span id="contador-emp" style="margin-left: 12px; font-size: 13px; color: var(--text-muted);"></span>
-</div>
-
-<% if (empleados && empleados.length > 0) { %>
-
-<% empleados.forEach(emp => { 
-    // Buscar si hay un registro de esta semana pendiente
-    let reg = registros.find(r => r.empleado_id === emp.id) || {};
-    
-    const totalBultos25 = (reg.lun_bultos_25||0) + (reg.mar_bultos_25||0) + (reg.mie_bultos_25||0) + (reg.jue_bultos_25||0) + (reg.vie_bultos_25||0) + (reg.sab_bultos_25||0);
-    const totalBultos50 = (reg.lun_bultos_50||0) + (reg.mar_bultos_50||0) + (reg.mie_bultos_50||0) + (reg.jue_bultos_50||0) + (reg.vie_bultos_50||0) + (reg.sab_bultos_50||0);
-    
-    const totalCajas25 = (reg.lun_cajas_25||0) + (reg.mar_cajas_25||0) + (reg.mie_cajas_25||0) + (reg.jue_cajas_25||0) + (reg.vie_cajas_25||0) + (reg.sab_cajas_25||0);
-    const totalCajas50 = (reg.lun_cajas_50||0) + (reg.mar_cajas_50||0) + (reg.mie_cajas_50||0) + (reg.jue_cajas_50||0) + (reg.vie_cajas_50||0) + (reg.sab_cajas_50||0);
-    
-    const totalTabacos = (totalBultos25 * 2100) + (totalBultos50 * 2100) + (totalCajas25 * 25) + (totalCajas50 * 50);
-%>
-
-<div class="card tarjeta-emp" data-nombre="<%= emp.nombre.toLowerCase() %>" style="margin-bottom: 24px; padding: 0; overflow: hidden; border-left: 5px solid var(--primary);">
-
-    <!-- CABECERA -->
-    <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: var(--bg-card); border-bottom: 1px solid var(--border-color);">
-        <div>
-            <strong style="font-size: 15px; color: var(--text-main);">👤 <%= emp.nombre %></strong>
-        </div>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-            <span style="font-size: 12px; color: #1e3a8a; font-weight: bold; background: var(--info-soft); padding: 4px 10px; border-radius: 6px;" id="total_tabs_<%= emp.id %>">
-                📦 Tabacos Empacados: <%= totalTabacos.toLocaleString('es-CO') %>
-            </span>
-        </div>
+<% if (faltaMigracion) { %>
+    <div class="state state-denied" role="alert">
+        <h3 class="state-title">Falta actualizar la base de datos</h3>
+        <p class="state-text">Ejecuta v3.9_empaque.sql en el SQL Editor de Supabase y recarga esta página.</p>
     </div>
-
-    <!-- FORMULARIO DIARIO -->
-    <form action="/empacadores/recepcion_guardar" method="POST" style="padding: 16px;">
-        <input type="hidden" name="empleado_id" value="<%= emp.id %>">
-        <input type="hidden" name="registro_id" value="<%= reg.id || '' %>">
-        <input type="hidden" name="precio_bulto_25" value="11"> <!-- Equivalente 11000 millar -->
-        <input type="hidden" name="precio_bulto_50" value="11">
-
-        <div style="display: grid; grid-template-columns: repeat(6, 1fr) 150px; gap: 12px; align-items: start;">
-
-            <% const dias = [
-                { label: 'Lunes',     b25: 'lun_bultos_25', b50: 'lun_bultos_50', c25: 'lun_cajas_25', c50: 'lun_cajas_50' },
-                { label: 'Martes',    b25: 'mar_bultos_25', b50: 'mar_bultos_50', c25: 'mar_cajas_25', c50: 'mar_cajas_50' },
-                { label: 'Miércoles', b25: 'mie_bultos_25', b50: 'mie_bultos_50', c25: 'mie_cajas_25', c50: 'mie_cajas_50' },
-                { label: 'Jueves',    b25: 'jue_bultos_25', b50: 'jue_bultos_50', c25: 'jue_cajas_25', c50: 'jue_cajas_50' },
-                { label: 'Viernes',   b25: 'vie_bultos_25', b50: 'vie_bultos_50', c25: 'vie_cajas_25', c50: 'vie_cajas_50' },
-                { label: 'Sábado',    b25: 'sab_bultos_25', b50: 'sab_bultos_50', c25: 'sab_cajas_25', c50: 'sab_cajas_50' }
-            ]; %>
-
-            <% dias.forEach(d => { %>
-            <div>
-                <div style="font-size: 11px; font-weight: bold; color: var(--text-muted); margin-bottom: 6px; text-align: center;"><%= d.label %></div>
-                <div style="display: flex; flex-direction: column; gap: 4px;">
-                    <div>
-                        <div style="font-size: 9px; color: #1e3a8a; text-align: center; margin-bottom: 2px;">Bulto 25</div>
-                        <input type="number" name="<%= d.b25 %>" class="inp-dia inp-bulto bulto25" data-emp="<%= emp.id %>" data-factor="2100" value="<%= reg[d.b25] || '' %>" min="0" placeholder="0" style="background: #eff6ff;">
-                    </div>
-                    <div>
-                        <div style="font-size: 9px; color: #047857; text-align: center; margin-bottom: 2px;">Bulto 50</div>
-                        <input type="number" name="<%= d.b50 %>" class="inp-dia inp-bulto bulto50" data-emp="<%= emp.id %>" data-factor="2100" value="<%= reg[d.b50] || '' %>" min="0" placeholder="0" style="background: #ecfdf5;">
-                    </div>
-                    <div>
-                        <div style="font-size: 9px; color: var(--warning-text); text-align: center; margin-bottom: 2px;">Cajas 25</div>
-                        <input type="number" name="<%= d.c25 %>" class="inp-dia inp-bulto caja25" data-emp="<%= emp.id %>" data-factor="25" value="<%= reg[d.c25] || '' %>" min="0" placeholder="0" style="background: #fffbeb; border-color: var(--warning-soft);">
-                    </div>
-                    <div>
-                        <div style="font-size: 9px; color: #9333ea; text-align: center; margin-bottom: 2px;">Cajas 50</div>
-                        <input type="number" name="<%= d.c50 %>" class="inp-dia inp-bulto caja50" data-emp="<%= emp.id %>" data-factor="50" value="<%= reg[d.c50] || '' %>" min="0" placeholder="0" style="background: #faf5ff; border-color: #e9d5ff;">
-                    </div>
-                </div>
-            </div>
-            <% }); %>
-
-            <!-- BOTONES -->
-            <div>
-                <div style="margin-top: 16px; display: flex; flex-direction: column; gap: 6px;">
-                    <button type="submit" class="btn btn-primary btn-sm btn-guardar" style="width:100%;">💾 Guardar</button>
-                    <% if (reg.id) { %>
-                    <button type="button" class="btn btn-success btn-sm btn-liquidar" style="width:100%;" onclick="liquidarSemana('<%= reg.id %>')">💰 Liquidar</button>
-                    <% } %>
-                </div>
-            </div>
-
-        </div>
-    </form>
-</div>
-
-<% }); %>
 <% } else { %>
-    <p style="color: var(--text-muted);">No hay empacadores registrados. Verifica la lista de empleados.</p>
+
+<% if (!abiertas.length) { %>
+    <div class="state" style="margin-bottom: var(--space-8);">
+        <h3 class="state-title">No hay asignaciones pendientes</h3>
+        <p class="state-text">Primero asigna trabajo a un empacador.</p>
+        <div class="state-actions"><a href="/despachos_empaque" class="btn btn-primary">Asignar trabajo</a></div>
+    </div>
+<% } else { %>
+<section class="card emq-form" aria-labelledby="h-recibir">
+    <h2 id="h-recibir">Nueva entrega</h2>
+    <form action="/empacadores/recibir" method="POST" id="form-recibir" novalidate>
+        <div class="emq-alerta field-error" data-form-alerta role="alert" hidden></div>
+        <input type="hidden" name="clave" value="<%= clave %>">
+
+        <div class="field">
+            <label for="emq-asignacion">Asignación pendiente</label>
+            <select name="asignacion_id" id="emq-asignacion" class="input" required>
+                <option value="">Selecciona empacador y trabajo</option>
+                <% abiertas.forEach((a) => { %>
+                    <option value="<%= a.id %>" data-empleado="<%= a.empleado %>" data-cantidad="<%= a.cantidad %>" data-recibido="<%= a.recibido %>" data-presentacion="<%= a.presentacion %>">
+                        <%= a.empleado %> · <%= a.etiqueta %> · cajas x<%= a.presentacion %> · faltan <%= n(a.pendiente) %> (<%= a.fecha %>)
+                    </option>
+                <% }); %>
+            </select>
+            <span class="field-hint" id="emq-quien"></span>
+        </div>
+
+        <div class="emq-resumen" aria-live="polite">
+            <div class="stat-box"><div class="stat-num" id="emq-asignado">–</div><div class="stat-lbl">Asignado</div></div>
+            <div class="stat-box"><div class="stat-num" id="emq-recibido">–</div><div class="stat-lbl">Ya recibido</div></div>
+            <div class="stat-box"><div class="stat-num" id="emq-pendiente">–</div><div class="stat-lbl">Pendiente</div></div>
+        </div>
+
+        <div class="emq-fila">
+            <div class="field">
+                <label for="emq-bultos">Bultos recibidos</label>
+                <input type="number" name="bultos" id="emq-bultos" class="input" min="0" step="1" inputmode="numeric" placeholder="0">
+            </div>
+            <div class="field">
+                <label for="emq-sueltos">Tabacos adicionales</label>
+                <input type="number" name="sueltos" id="emq-sueltos" class="input" min="0" step="1" inputmode="numeric" placeholder="0">
+            </div>
+        </div>
+
+        <p aria-live="polite"><strong>Total de esta entrega: <span id="emq-total">0</span> tabacos.</strong> <span class="field-hint" id="emq-despues"></span></p>
+
+        <div id="emq-exceso" hidden>
+            <label class="emq-check">
+                <input type="checkbox" name="permitir_exceso" id="emq-permitir" value="1">
+                <span>Autorizo recibir <strong id="emq-cuanto"></strong> tabacos más de lo asignado. Se descontarán del inventario.</span>
+            </label>
+            <div class="field">
+                <label for="emq-motivo">Motivo del exceso</label>
+                <input type="text" name="motivo" id="emq-motivo" class="input" maxlength="200">
+            </div>
+        </div>
+
+        <button type="submit" class="btn btn-success btn-block">Confirmar recepción</button>
+    </form>
+</section>
 <% } %>
 
+<section class="emq-lista" aria-labelledby="h-historial">
+    <h2 id="h-historial">Historial de entregas</h2>
+    <% if (!historial.length) { %>
+        <div class="state"><h3 class="state-title">Aún no hay entregas</h3><p class="state-text">Cada recepción confirmada queda registrada aquí.</p></div>
+    <% } else { %>
+    <div class="table-wrap">
+        <table class="table-cards">
+            <thead><tr>
+                <th scope="col">Fecha y hora</th><th scope="col">Empacador</th><th scope="col">Tabaco</th>
+                <th scope="col">Entrega</th><th scope="col">Cajas</th><th scope="col">Estado del trabajo</th><th scope="col">Recibió</th>
+            </tr></thead>
+            <tbody>
+            <% historial.forEach((r) => { const a = r.asignacion; %>
+                <tr>
+                    <td data-label="Fecha y hora"><%= r.fecha %> <%= r.hora %></td>
+                    <td data-label="Empacador"><%= a.empleado || '—' %></td>
+                    <td data-label="Tabaco"><%= a.etiqueta || '—' %></td>
+                    <td data-label="Entrega"><strong><%= n(r.total) %></strong><br><span class="field-hint"><%= calc.enBultos(r.total) %><%= r.excedido ? ' · ' + n(r.excedido) + ' de más: ' + r.motivo : '' %></span></td>
+                    <td data-label="Cajas"><%= n(r.cajas) %> x<%= a.presentacion %><% if (r.sobrante) { %><br><span class="field-hint"><%= r.sobrante %> sin caja, devueltos</span><% } %></td>
+                    <td data-label="Estado del trabajo"><span class="badge <%= a.estado === 'completada' ? 'badge-success' : a.estado === 'anulada' ? 'badge-danger' : 'badge-warning' %>"><%= a.estado %></span></td>
+                    <td data-label="Recibió"><%= r.recibido_por %></td>
+                </tr>
+            <% }); %>
+            </tbody>
+        </table>
+    </div>
+    <% } %>
+</section>
+
+<script src="/js/empaque_calc.js"></script>
 <script>
-    // ── Calcular total en tiempo real ──
-    document.querySelectorAll('.inp-bulto').forEach(inp => {
-        inp.addEventListener('input', function() {
-            const empId = this.getAttribute('data-emp');
-            let total = 0;
-            document.querySelectorAll(`.inp-bulto[data-emp="${empId}"]`).forEach(i => {
-                const val = parseInt(i.value) || 0;
-                const factor = parseInt(i.getAttribute('data-factor')) || 0;
-                total += (val * factor);
-            });
-            const totalEl = document.getElementById('total_tabs_' + empId);
-            if (totalEl) {
-                totalEl.textContent = '📦 Tabacos Empacados: ' + total.toLocaleString('es-CO');
-            }
-        });
-    });
+document.addEventListener('DOMContentLoaded', function () {
+    const C = window.EmpaqueCalc;
+    const form = document.getElementById('form-recibir');
+    if (!form) return;
+    const el = (id) => document.getElementById(id);
+    const n = (v) => v.toLocaleString('es-CO');
 
-    // ── Filtrado en tiempo real ──
-    function filtrarTarjetas(inputId, selector) {
-        const q = document.getElementById(inputId).value.toLowerCase().trim();
-        const tarjetas = document.querySelectorAll(selector);
-        let visibles = 0;
-        tarjetas.forEach(card => {
-            const nombre = card.getAttribute('data-nombre') || '';
-            const mostrar = !q || nombre.includes(q);
-            card.style.display = mostrar ? '' : 'none';
-            if (mostrar) visibles++;
-        });
-        const counterId = inputId.replace('buscar-', 'contador-');
-        const counter = document.getElementById(counterId);
-        if (counter) counter.textContent = q ? `${visibles} resultado(s)` : '';
+    function elegida() {
+        const o = el('emq-asignacion').selectedOptions[0];
+        if (!o || !o.value) return null;
+        const cantidad = Number(o.dataset.cantidad), recibido = Number(o.dataset.recibido);
+        return { empleado: o.dataset.empleado, cantidad, recibido, pendiente: cantidad - recibido, presentacion: Number(o.dataset.presentacion) };
     }
+    const entrega = () => C.total(C.entero(el('emq-bultos').value) || 0, C.entero(el('emq-sueltos').value) || 0);
 
-    // ── Liquidar ──
-    async function liquidarSemana(registroId) {
-        if (await UI.confirm({ titulo: 'Liquidar la semana', mensaje: 'Se cerrará la hoja de recepción de este empacador.', confirmar: 'Sí, liquidar' })) {
-            const form = document.createElement("form");
-            form.method = "POST";
-            form.action = "/empacadores/liquidar_semana/" + registroId;
-            document.body.appendChild(form);
-            form.submit();
+    function actualizar() {
+        const a = elegida(), total = entrega();
+        el('emq-quien').textContent = a ? 'Responsable: ' + a.empleado + ' · cajas x' + a.presentacion : '';
+        el('emq-asignado').textContent = a ? n(a.cantidad) : '–';
+        el('emq-recibido').textContent = a ? n(a.recibido) : '–';
+        el('emq-pendiente').textContent = a ? n(a.pendiente) : '–';
+        el('emq-total').textContent = n(total);
+        const exceso = a ? Math.max(total - a.pendiente, 0) : 0;
+        el('emq-despues').textContent = a && total && !exceso ? 'Quedarán pendientes ' + n(a.pendiente - total) + '.' : '';
+        el('emq-exceso').hidden = !exceso;
+        el('emq-cuanto').textContent = n(exceso);
+        if (!exceso) el('emq-permitir').checked = false;
+    }
+    form.addEventListener('input', actualizar);
+    form.addEventListener('change', actualizar);
+
+    const pedida = new URLSearchParams(location.search).get('asignacion');
+    if (pedida && Array.from(el('emq-asignacion').options).some((o) => o.value === pedida)) el('emq-asignacion').value = pedida;
+    actualizar();
+
+    const entero = (v) => C.entero(v) === null ? 'Usa números enteros, sin decimales ni negativos.' : null;
+    UI.form(form, { campos: {
+        asignacion_id: (v) => v ? null : 'Elige la asignación que estás recibiendo.',
+        bultos: (v) => entero(v) || (entrega() > 0 ? null : 'Escribe cuántos bultos o tabacos entrega.'),
+        sueltos: entero,
+        motivo: (v) => el('emq-permitir').checked && !v ? 'Escribe por qué se recibe más de lo asignado.' : null
+    }});
+    // Un exceso solo se envía si se autorizó expresamente
+    form.addEventListener('submit', (e) => {
+        const a = elegida();
+        if (a && entrega() > a.pendiente && !el('emq-permitir').checked) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            UI.toast('Supera lo pendiente. Autoriza el exceso o corrige la cantidad.', 'danger');
+            el('emq-permitir').focus();
         }
-    }
+    }, true);
+});
 </script>
+<% } %>
 
 <%- include('../partials/footer') %>

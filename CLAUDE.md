@@ -14,13 +14,14 @@ npm start                               # http://localhost:3000 (`npm run dev` i
 npm run test:bot                        # bot tests with Telegram, Supabase, Ollama and Gemini all faked
 node --test tests/liquidacion.test.js   # fabriquín and anillador settlement, fake in-memory Supabase (add --test-name-pattern="..." for one case)
 node --test tests/empleados.test.js     # worker codes and roles, fake Supabase
+node --test tests/empaque.test.js       # packing math and route validation, fake Supabase (SQL functions not exercised)
 node tests/evaluar_modelos.js llama3.1  # evaluates an Ollama model against the real bot prompt/tools (needs Ollama running)
 node --check src/routes/finanzas.js     # syntax check
 docker compose up -d --build            # container; rebuild is required to pick up code changes
 python -I documentacion/taller/build_pdf.py  # course report PDF from the numbered .md files (needs markdown-it-py, PyMuPDF, Chrome/Edge)
 ```
 
-- `tests/simular_bot.js` is a single script with no test filter; it runs every case. The only web routes under test are the fabriquín and anillador `liquidar_semana` ones, worker creation / code initials, and the basket return in `/recepcion_diaria_guardar`.
+- `tests/simular_bot.js` is a single script with no test filter; it runs every case. The only web routes under test are the fabriquín and anillador `liquidar_semana` ones, worker creation / code initials, the packing routes, and the basket return in `/recepcion_diaria_guardar`.
 - ESLint is a devDependency but there is no config and no lint script.
 - `documentacion/taller/herramientas/auditoria_a11y.js` is an accessibility/contrast audit: paste it into the browser console on a logged-in page and run `JSON.parse(window.__audit())`.
 
@@ -49,7 +50,7 @@ The actual flow in code is Fabriquines → Anilladores → Envolvedoras → Empa
 | Fabriquín | `recepcion_diaria` | `produccion.js`, `finanzas.js` | `src/lib/liquidacion.js` |
 | Anillador | `recepcion_diaria_anilladores` | `anilladores.js` | `totalesAnillador` |
 | Envolvedora | `recepcion_envolvedoras` | `operario.js` | `totalesEnvolvedora` |
-| Empacador | `recepcion_empacadores` | `empacadores.js` | |
+| Empacador | `asignaciones_empaque`, `recepciones_empaque` (not a weekly sheet) | `empacadores.js` | none yet |
 
 For the first three, a sheet goes `pendiente` → `liquidado` (production counted into stock, receipt printable) → `pagado_y_archivado` (paid from `/nomina`). `GET /nomina` in `finanzas.js` merges all three tables and **recomputes the anillador and envolvedora totals inline**, so a change to those formulas must be made in both places.
 
@@ -57,7 +58,9 @@ Worker roles, their tables and their code prefixes (F01, A01, E01, P01) are defi
 
 `UI.form` only sends the fields listed in its `campos`; a field without a rule is silently dropped.
 
-There are no DB transactions: multi-step operations are sequential Supabase calls. supabase-js returns `{ error }` instead of throwing, so check it before the next write. To guard against double submits, change state with a conditional update first (`.eq('estado', 'pendiente').select('id')`, see `/liquidar_envolvedora/:id`).
+Packing is the exception to the weekly-sheet flow: work is assigned (discounting `Tabacos Envueltos (marca)` and the empty boxes `Cajas Vacías x25/x50 (marca)`) and received in parts into `Cajas de 25/50 (marca)`. Stock and Kardex move inside the SQL functions of `v3.9_empaque.sql`; the unit rules (1 bulto = 1250) live in both that file and `public/js/empaque_calc.js`.
+
+Elsewhere there are no DB transactions: multi-step operations are sequential Supabase calls. supabase-js returns `{ error }` instead of throwing, so check it before the next write. To guard against double submits, change state with a conditional update first (`.eq('estado', 'pendiente').select('id')`, see `/liquidar_envolvedora/:id`).
 
 ### Database changes
 

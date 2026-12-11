@@ -1,3 +1,83 @@
+### [2026-12-10 19:52] - Empaque descuenta cajas vacías; migración v3.9 aplicada en Supabase
+
+**1. ¿Qué se hizo?**
+- Al asignar trabajo ahora se descuentan las cajas vacías (`Cajas Vacías x25/x50 (marca)`) además del tabaco.
+- Se aplicó `v3.9_empaque.sql` en la base de datos de producción (migración `v3_9_empaque`), con autorización del usuario: tablas `asignaciones_empaque` y `recepciones_empaque`, cuatro funciones y ocho filas nuevas de inventario en cero.
+- Archivos: `v3.9_empaque.sql`, `src/routes/empacadores.js`, `public/js/empaque_calc.js`, `views/produccion/empaque_despacho.ejs`, `tests/empaque.test.js`, `CLAUDE.md`, `LINEA_DE_PRODUCCION_PLATAFORMA.md`.
+
+**2. ¿Cómo se hizo?**
+- `empaque_asignar` descuenta `cantidad ÷ presentación` cajas completas; `empaque_anular` devuelve las no usadas; una recepción con exceso autorizado descuenta las cajas adicionales. Si faltan cajas, la operación completa se rechaza (`sin_cajas`).
+- La pantalla de asignación muestra las cajas vacías disponibles y cuántas faltan.
+
+**3. ¿Por qué se hizo?**
+- El usuario pidió que al asignar trabajo se descuenten las cajas vacías entregadas. Reemplaza lo anotado como pendiente en la entrada anterior.
+
+**4. Resultado obtenido**
+- La base de datos ya tiene lo necesario para Empaque. Las cajas vacías están en cero: hay que ingresarlas en el Kardex (Insumos) antes de poder asignar.
+- Pendiente: confirmar en git y desplegar el código.
+
+**5. Verificaciones realizadas**
+- Funciones SQL probadas en Supabase con el rol `anon`, dentro de un bloque deshecho con una excepción: 24 comprobaciones correctas, 0 fallos (asignar, parciales, completar, sobrante, anular, exceso, falta de cajas o tabaco, envíos repetidos, empleado inválido).
+- Después de la prueba: existencias anteriores idénticas, 334 movimientos como antes, 0 asignaciones y 0 recepciones.
+- Lectura de las tablas y llamada a una función desde supabase-js con la clave de la aplicación.
+- `node --test tests/empaque.test.js`: 30 de 30. Navegador con base falsa: aviso de cajas faltantes, bloqueo y asignación correcta.
+- No probado: la pantalla desplegada escribiendo en la base real.
+
+### [2026-12-10 19:40] - Empaque: asignación y recepción ligadas al inventario; cajas vacías en el Kardex
+
+**1. ¿Qué se hizo?**
+- Se rehízo el módulo de Empaque en dos operaciones: asignación de trabajo (`/despachos_empaque`) y recepción de producción (`/empacadores/recepcion`), con entregas parciales, historial y anulación.
+- Archivos nuevos: `v3.9_empaque.sql`, `public/js/empaque_calc.js`, `tests/empaque.test.js`.
+- Reescritos: `src/routes/empacadores.js`, `views/produccion/empaque_despacho.ejs`, `views/produccion/empaque_recepcion.ejs`.
+- Eliminadas de `src/routes/operario.js` las rutas viejas (`/despachos_empaque`, `/asignar_despacho`, `/recibir_empaque/:id`).
+- Kardex: en Insumos se pueden ingresar `Cajas Vacías x25` y `x50`, de Gato e Intabaca.
+- Corrección en `src/routes/admin.js`: retiros y ventas guardaban en el Kardex el nombre recortado, sin la marca.
+- Documentación actualizada: línea de producción, diccionario, fórmulas y `CLAUDE.md`.
+
+**2. ¿Cómo se hizo?**
+- Tablas `asignaciones_empaque` y `recepciones_empaque`. Las funciones `empaque_asignar`, `empaque_recibir` y `empaque_anular` mueven inventario y Kardex en una sola transacción, bloqueando filas; cada formulario envía una clave única para no registrar dos veces.
+- El tabaco se descuenta de `Tabacos Envueltos (marca)` al asignar; al recibir se suman cajas completas a `Cajas de 25/50 (marca)`, contadas sobre el acumulado. Al completar, el sobrante que no llena caja vuelve al origen.
+- Solo se listan empacadores activos de `empleados_empacadores`. El exceso sobre lo asignado requiere casilla de autorización y motivo.
+
+**3. ¿Por qué se hizo?**
+- La liquidación de empaque fallaba (la consulta pedía una relación inexistente en la base), la asignación usaba cuentas de usuario en vez de empleados, el bulto valía 2.100 en vez de 1.250 y la recepción no tocaba el inventario.
+
+**4. Resultado obtenido**
+- Flujo completo de asignación a recepción con dos tipos: Envuelto Gato y Envuelto Intabaca.
+- **Pendiente:** ejecutar `v3.9_empaque.sql` en Supabase (sin él las pantallas muestran un aviso y no guardan) y desplegar.
+- Las tablas viejas `recepcion_empacadores` y `pedidos` no se borran. Empaque sigue sin cálculo de pago. La asignación no descuenta cajas vacías.
+
+**5. Verificaciones realizadas**
+- `node --test tests/empaque.test.js`: 29 de 29 (cálculos y validaciones de rutas, con base falsa).
+- Navegador con servidor y base falsos: los casos de la tabla de cajas, una asignación, una recepción parcial, el bloqueo de un exceso sin autorizar, ingreso de cajas vacías y vista móvil.
+- **No probado:** las funciones SQL de `v3.9_empaque.sql` contra una base de datos real.
+
+### [2026-12-10 19:26] - Migración v3.8 propuesta: cantidades de inventario y Kardex a `numeric`
+
+**1. ¿Qué se hizo?**
+- Se diagnosticó la pérdida de precisión de `inventario.cantidad` y `movimientos.cantidad` (tipo `real`).
+- Se creó `v3.8_cantidades_numeric.sql`, que convierte ambas columnas a `numeric(14,3)`. **No se ha aplicado en la base real.**
+- No se modificó código de la aplicación.
+
+**2. ¿Cómo se hizo?**
+- Bloque `DO` que solo altera la columna si todavía es `real` (idempotente). Los enteros conservan el valor exacto guardado; los decimales se convierten con los dígitos justos (`extra_float_digits = 1`).
+- Al final recarga el esquema de la API (`NOTIFY pgrst`) y muestra el tipo resultante.
+
+**3. ¿Por qué se hizo?**
+- `real` solo guarda enteros exactos hasta 16.777.216, y además la API lo devuelve con 6 cifras significativas: `Tabacos` guarda 785.068.480 y la aplicación lee 785.068.000, así que sumar o restar cientos de unidades puede perderse. El redondeo de lectura afecta desde 1.000.000 (`Anillos (Gato)`, 1.049.000).
+- Se eligió escala 3 porque el código calcula en JavaScript y un `numeric` sin escala guardaría residuos como 18724.799999999996.
+
+**4. Resultado obtenido**
+- Solo una fila supera 16.777.216: `Tabacos` (id 15). El Kardex explica un neto de unas 149.500 unidades y su mayor movimiento es de 20.000, así que los 785 millones no son existencias reales. El mayor movimiento de toda la tabla es 1.000.000 (`Anillos (Gato)`, "Ingreso manual" del usuario "Claude", 2026-11-19, aparentemente de prueba).
+- Leen o escriben estas columnas: `admin.js`, `anilladores.js`, `finanzas.js`, `operario.js`, `produccion.js` y `bot_core.js`. Ninguno necesita cambios: `numeric` llega como número.
+- Pendiente: ejecutar el SQL en el SQL Editor; corregir con un conteo físico el valor de `Tabacos` (la migración no cambia existencias). `historial_ingresos.cantidad` y `pedidos.cantidad` siguen en `real`.
+
+**5. Verificaciones realizadas**
+- Ensayo en Supabase sobre copias temporales de las dos tablas (35 y 334 filas), deshecho con una excepción: dos pasadas hicieron solo 2 `ALTER`, ninguna fila cambió de valor al compararla como `real`, y `Tabacos + 7` dio 785068487.
+- Lectura con supabase-js de columnas `numeric` existentes (`sacos_picadura.peso_kg`, `recepcion_envolvedoras.precio_cesta`): devuelven `number`.
+- `npm run test:bot`: 25 ok, 0 fallos. `node --test tests/liquidacion.test.js`: 6 de 6.
+- No probado: la aplicación contra las columnas ya convertidas.
+
 ### [2026-12-10 16:12] - Instalación de la migración v3.7 en Supabase
 
 **1. ¿Qué se hizo?**
