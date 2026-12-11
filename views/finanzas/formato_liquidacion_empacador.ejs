@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Liquidación Empacador - <%= empleado.nombre %></title>
+    <style>
+        body { font-family: 'Arial', sans-serif; background-color: #fff; margin: 0; padding: 20px; color: #111; }
+        .hoja-impresion { max-width: 900px; margin: auto; border: 1px solid #000; padding: 20px; }
+        .header-box { text-align: center; font-weight: bold; line-height: 1.5; margin-bottom: 20px; }
+        .header-box h2 { margin: 5px 0; font-size: 24px; text-transform: uppercase; }
+        .datos-empleado { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+        .datos-empleado td { padding: 5px; font-size: 14px; font-weight: bold; }
+        .tabla-items { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+        .tabla-items th, .tabla-items td { border: 1px solid #000; padding: 5px; text-align: center; font-size: 13px; }
+        .tabla-items th { background: #e5e7eb; -webkit-print-color-adjust: exact; print-color-adjust: exact; font-size: 11px; }
+        .resumen-pago { font-size: 16px; margin-top: 20px; border: 2px solid #111; padding: 15px; background-color: #f8fafc; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .total-final { font-size: 22px; color: #047857; text-align: center; margin-top: 15px; border-top: 1px dashed #ccc; padding-top: 10px; }
+        .firmas-container { display: flex; justify-content: space-around; margin-top: 40px; }
+        .firma-caja { text-align: center; width: 35%; }
+        .firma-linea { border-top: 1px solid #000; padding-top: 10px; font-weight: bold; font-size: 14px; }
+        .no-imprimir { text-align: center; margin-bottom: 20px; }
+        .btn-imprimir { background: #111; color: white; padding: 10px 20px; border: none; font-size: 16px; cursor: pointer; border-radius: 5px; text-decoration: none; display: inline-block; margin: 4px; }
+        @media print { .no-imprimir { display: none; } .hoja-impresion { border: none; } body { padding: 0; } }
+    </style>
+</head>
+<body>
+<% const n = (v) => Number(v).toLocaleString('es-CO'); %>
+
+    <div class="no-imprimir">
+        <button class="btn-imprimir" onclick="window.print()">🖨️ Imprimir Liquidación</button>
+        <a class="btn-imprimir" href="/nomina" style="background: #374151;">Ir a Nómina</a>
+        <a class="btn-imprimir" href="/empacadores/recepcion" style="background: #6b7280;">← Volver a Empaque</a>
+        <% if (liquidadoAhora) { %><p style="color: #047857; font-weight: bold;">✅ Liquidación guardada. El pago se confirma en "Ir a Nómina".</p><% } %>
+    </div>
+
+    <div class="hoja-impresion">
+        <div class="header-box">
+            <img src="/img/logo.png" alt="Gato Negro Logo" style="width: 120px; margin-bottom: 10px;">
+            <h2>FABRICA DE TABACOS GATO NEGRO</h2>
+            "Gonzalo Jaimes Bastos"<br>
+            RIF. V-06676738-4<br><br>
+            <span style="font-size: 18px; border: 1px solid #000; padding: 5px;">COMPROBANTE DE LIQUIDACIÓN - EMPACADOR</span>
+        </div>
+
+        <table class="datos-empleado">
+            <tr>
+                <td style="width: 20%;">FECHA LIQ:</td>
+                <td style="width: 40%; font-weight: normal;"><%= liq.fecha %> <%= liq.hora %></td>
+                <td style="width: 15%; text-align: right;">HOJA N°:</td>
+                <td style="width: 25%; font-size: 18px; color: #b91c1c;"><%= String(liq.id).slice(0, 8).toUpperCase() %></td>
+            </tr>
+            <tr>
+                <td>EMPACADOR:</td>
+                <td style="font-weight: normal;"><%= empleado.nombre %></td>
+                <td style="text-align: right;">CEDULA:</td>
+                <td><%= empleado.cedula || '—' %></td>
+            </tr>
+        </table>
+
+        <h4 style="margin-bottom: 5px; border-bottom: 1px solid #000;">1. ENTREGAS INCLUIDAS</h4>
+        <table class="tabla-items">
+            <thead><tr><th>FECHA</th><th>TABACO</th><th>TABACOS ENTREGADOS</th><th>PRESENTACIÓN</th><th>CAJAS</th></tr></thead>
+            <tbody>
+            <% entregas.forEach((r) => { %>
+                <tr>
+                    <td><%= r.fecha %> <%= r.hora %></td>
+                    <td><%= r.asignacion.etiqueta || '—' %></td>
+                    <td><%= n(r.total) %></td>
+                    <td>x<%= r.asignacion.presentacion || '—' %></td>
+                    <td><%= n(r.cajas) %></td>
+                </tr>
+            <% }); %>
+            </tbody>
+        </table>
+
+        <div class="resumen-pago">
+            <h3 style="margin-top: 0; text-align: center; border-bottom: 1px solid #ccc; padding-bottom: 10px;">RESUMEN DE LIQUIDACIÓN ECONÓMICA</h3>
+            <table style="width: 100%; border-collapse: collapse;">
+                <% [[25, liq.cajas_25, liq.precio_25], [50, liq.cajas_50, liq.precio_50]].filter(f => f[1]).forEach(([p, cajas, precio]) => { %>
+                <tr>
+                    <td style="padding: 5px;">Cajas x<%= p %> (<%= n(cajas) %> x $<%= n(precio) %>)</td>
+                    <td style="text-align: right; font-weight: bold;">$<%= n(cajas * precio) %></td>
+                </tr>
+                <% }); %>
+            </table>
+            <div class="total-final">TOTAL A PAGAR: <strong>$<%= n(liq.total) %> COP</strong></div>
+        </div>
+
+        <div class="firmas-container">
+            <div class="firma-caja">
+                <div class="firma-linea">ENTREGADO CONFORME<br><span style="font-weight: normal; font-size: 12px;">Departamento de Pagos</span></div>
+            </div>
+            <div class="firma-caja">
+                <div class="firma-linea">RECIBIDO CONFORME<br><span style="font-weight: normal; font-size: 12px;"><%= empleado.nombre %></span></div>
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>

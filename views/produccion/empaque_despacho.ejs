@@ -1,60 +1,156 @@
 <%- include('../partials/header') %>
+<% const n = (v) => Number(v).toLocaleString('es-CO'); %>
 
-<h1>📦 Despacho a Empacadores/Anilladores</h1>
-<hr>
+<style>
+    .emq-form { max-width: 640px; padding: var(--space-5); margin-bottom: var(--space-8); border-top: 4px solid var(--primary); }
+    .emq-form h2, .emq-lista h2 { font-size: var(--text-lg); margin-bottom: var(--space-4); }
+    .emq-resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
+    .emq-alerta { margin-bottom: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--danger-soft); border: 1px solid var(--danger); }
+</style>
 
-<p style="color: gray;">Asígnele tareas y materia prima a los trabajadores de Empaque y Anillado. Al confirmar, el material se descontará del inventario y se le enviará como "Deuda" de producción al trabajador.</p>
+<h1>📦 Empaque: asignación de trabajo</h1>
+<p style="color: var(--text-muted);">Entrega tabaco envuelto a un empacador. Al confirmar se descuentan del inventario el tabaco y las cajas vacías. 1 bulto = <%= n(calc.TABACOS_POR_BULTO) %> tabacos.</p>
 
-<div style="background: var(--bg-card); padding: 20px; border-radius: 10px; border-top: 4px solid var(--primary); max-width: 600px; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
-    <form action="/asignar_despacho" method="POST">
-        <label><strong>1. Selecciona el Trabajador:</strong></label><br>
-        <select name="usuario" required style="width: 100%; padding: 8px; margin-top: 5px; margin-bottom: 15px;">
-            <option value="">Elige un anillador o empacador...</option>
-            <% (usuarios || []).forEach(u => { %>
-                <option value="<%= u.usuario %>" style="text-transform: capitalize;"><%= u.usuario %> (<%= u.rol %>)</option>
-            <% }); %>
-        </select>
-        
-        <label><strong>2. ¿Qué material le vas a entregar?</strong></label><br>
-        <select name="material_id" required id="selectMat" onchange="document.getElementById('nom_mat').value = this.options[this.selectedIndex].text.split(' (')[0];" style="width: 100%; padding: 8px; margin-top: 5px; margin-bottom: 15px;">
-            <option value="">Selecciona el producto...</option>
-            <% (inventario || []).forEach(i => { %>
-                <option value="<%= i.id %>"><%= i.material %> (Disp: <%= i.cantidad %>)</option>
-            <% }); %>
-        </select>
-        <input type="hidden" name="material_nombre" id="nom_mat">
+<% if (faltaMigracion) { %>
+    <div class="state state-denied" role="alert">
+        <h3 class="state-title">Falta actualizar la base de datos</h3>
+        <p class="state-text">Ejecuta v3.9_empaque.sql en el SQL Editor de Supabase y recarga esta página.</p>
+    </div>
+<% } else { %>
 
-        <label><strong>3. Cantidad a entregar:</strong></label><br>
-        <div style="display: flex; gap: 10px;">
-            <input type="number" step="0.01" name="cantidad" required placeholder="Ej: 4" style="flex: 1; padding: 8px; margin-top: 5px; margin-bottom: 15px;">
-            <select name="unidad_medida" style="flex: 1; padding: 8px; margin-top: 5px; margin-bottom: 15px; background: var(--bg-sunken);">
-                <option value="cestas">Cestas (x1500 tabacos)</option>
-                <option value="unidades">Unidades Sueltas (Exactas)</option>
+<section class="card emq-form" aria-labelledby="h-asignar">
+    <h2 id="h-asignar">Nueva asignación</h2>
+    <form action="/empacadores/asignar" method="POST" id="form-asignar" novalidate>
+        <div class="emq-alerta field-error" data-form-alerta role="alert" hidden></div>
+        <input type="hidden" name="clave" value="<%= clave %>">
+
+        <div class="field">
+            <label for="emq-empleado">Empacador</label>
+            <select name="empleado_id" id="emq-empleado" class="input" required>
+                <option value="">Selecciona un empacador</option>
+                <% empleados.forEach((e) => { %>
+                    <option value="<%= e.id %>"><%= e.codigo ? e.codigo + ' – ' : '' %><%= e.nombre %></option>
+                <% }); %>
+            </select>
+            <% if (!empleados.length) { %><span class="field-hint">No hay empacadores activos. Regístralos en Empleados.</span><% } %>
+        </div>
+
+        <div class="field">
+            <label for="emq-tipo">Tipo de tabaco</label>
+            <select name="tipo" id="emq-tipo" class="input" required>
+                <option value="">Selecciona el tipo</option>
+                <% Object.entries(calc.TIPOS).forEach(([valor, t]) => { %>
+                    <option value="<%= valor %>" data-disp="<%= disponibles[valor] %>" <% calc.PRESENTACIONES.forEach((p) => { %>data-cajas<%= p %>="<%= cajasVacias[valor][p] %>" <% }); %>><%= t.etiqueta %> (disponible: <%= n(disponibles[valor]) %>)</option>
+                <% }); %>
             </select>
         </div>
 
-        <button type="submit" style="width: 100%; padding: 10px; background: var(--primary); color: white; border: none; border-radius: 5px; font-weight: bold; font-size: 16px;">🚀 Despachar Tarea</button>
-    </form>
-</div>
+        <div class="field">
+            <label for="emq-cantidad">Cantidad de tabacos</label>
+            <input type="number" name="cantidad" id="emq-cantidad" class="input" min="1" step="1" inputmode="numeric" placeholder="1250" required>
+        </div>
 
-<h2 style="margin-top: 30px;">📋 Historial de Despachos Activos</h2>
-<table>
-    <tr>
-        <th>ID</th>
-        <th>Trabajador</th>
-        <th>Material Asignado</th>
-        <th>Cantidad Entregada</th>
-        <th>Estado</th>
-    </tr>
-    <% (despachos_activos || []).forEach(p => { %>
-        <tr>
-            <td><%= p.id %></td>
-            <td style="text-transform: capitalize; font-weight: bold;"><%= p.usuario %></td>
-            <td><%= p.material %></td>
-            <td style="color: blue; font-weight: bold;"><%= p.cantidad %></td>
-            <td><span style="background: var(--info-soft); color: var(--primary-hover); padding: 4px 8px; border-radius: 10px; font-size: 12px; font-weight: bold;">🔵 En Proceso</span></td>
-        </tr>
-    <% }); %>
-</table>
+        <div class="field">
+            <label for="emq-presentacion">Presentación</label>
+            <select name="presentacion" id="emq-presentacion" class="input" required>
+                <% calc.PRESENTACIONES.forEach((p) => { %><option value="<%= p %>">Cajas x<%= p %></option><% }); %>
+            </select>
+            <span class="field-hint" id="emq-vacias" aria-live="polite"></span>
+        </div>
+
+        <div class="emq-resumen" aria-live="polite">
+            <div class="stat-box"><div class="stat-num" id="emq-bultos">0</div><div class="stat-lbl">Bultos completos</div><span class="field-hint" id="emq-sueltos"></span></div>
+            <div class="stat-box"><div class="stat-num" id="emq-cajas">0</div><div class="stat-lbl">Cajas a completar</div><span class="field-hint" id="emq-excedente"></span></div>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block">Confirmar asignación</button>
+    </form>
+</section>
+
+<section class="emq-lista" aria-labelledby="h-abiertas">
+    <h2 id="h-abiertas">Asignaciones abiertas</h2>
+    <% if (!abiertas.length) { %>
+        <div class="state"><h3 class="state-title">No hay trabajo pendiente</h3><p class="state-text">Las asignaciones aparecen aquí hasta que se reciben completas.</p></div>
+    <% } else { %>
+    <div class="table-wrap">
+        <table class="table-cards">
+            <thead><tr>
+                <th scope="col">Empacador</th><th scope="col">Tabaco</th><th scope="col">Asignado</th>
+                <th scope="col">Recibido</th><th scope="col">Pendiente</th><th scope="col">Acciones</th>
+            </tr></thead>
+            <tbody>
+            <% abiertas.forEach((a) => { const d = calc.desglose(a.cantidad, a.presentacion); %>
+                <tr>
+                    <td data-label="Empacador"><strong><%= a.empleado %></strong><br><span class="field-hint"><%= a.fecha %></span></td>
+                    <td data-label="Tabaco"><%= a.etiqueta %></td>
+                    <td data-label="Asignado"><%= n(a.cantidad) %><br><span class="field-hint"><%= calc.enBultos(a.cantidad) %> · <%= n(d.cajas) %> cajas x<%= a.presentacion %><%= d.excedente ? ' + ' + d.excedente : '' %></span></td>
+                    <td data-label="Recibido"><%= n(a.recibido) %></td>
+                    <td data-label="Pendiente"><span class="badge badge-warning"><%= n(a.pendiente) %></span></td>
+                    <td data-label="Acciones">
+                        <a href="/empacadores/recepcion?asignacion=<%= a.id %>" class="btn btn-sm btn-success">Recibir</a>
+                        <form action="/empacadores/anular/<%= a.id %>" method="POST" style="display: inline;"
+                              data-confirm="Se anulará la asignación de <%= a.empleado %> y volverán al inventario el tabaco sin empacar y las cajas vacías sin usar." data-confirm-tipo="peligro" data-confirm-ok="Sí, anular">
+                            <button type="submit" class="btn btn-sm btn-ghost">Anular</button>
+                        </form>
+                    </td>
+                </tr>
+            <% }); %>
+            </tbody>
+        </table>
+    </div>
+    <% } %>
+</section>
+
+<script src="/js/empaque_calc.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const C = window.EmpaqueCalc;
+    const form = document.getElementById('form-asignar');
+    const el = (id) => document.getElementById(id);
+    const n = (v) => v.toLocaleString('es-CO');
+
+    // Cajas vacías en bodega del tipo y presentación elegidos (null si aún no hay tipo)
+    function vacias() {
+        const opcion = el('emq-tipo').selectedOptions[0];
+        const v = opcion && opcion.dataset['cajas' + el('emq-presentacion').value];
+        return v === undefined ? null : Number(v);
+    }
+
+    function actualizar() {
+        const cantidad = C.entero(el('emq-cantidad').value) || 0;
+        const d = C.desglose(cantidad, Number(el('emq-presentacion').value));
+        const hayCajas = vacias();
+        el('emq-vacias').textContent = hayCajas === null ? '' : 'Cajas vacías disponibles: ' + n(hayCajas)
+            + (d.cajas > hayCajas ? '. Faltan ' + n(d.cajas - Math.max(hayCajas, 0)) + ': ingrésalas en el Kardex.' : '.');
+        el('emq-bultos').textContent = n(d.bultos);
+        el('emq-sueltos').textContent = d.sueltos ? '+ ' + n(d.sueltos) + ' tabacos' : '';
+        el('emq-cajas').textContent = n(d.cajas);
+        el('emq-excedente').textContent = d.excedente ? '+ ' + d.excedente + ' tabacos que no completan caja' : '';
+    }
+    form.addEventListener('input', actualizar);
+    form.addEventListener('change', actualizar);
+    actualizar();
+
+    // El límite de la cantidad depende del tipo y la presentación: al cambiarlos se revisa de nuevo
+    ['emq-tipo', 'emq-presentacion'].forEach((id) => el(id).addEventListener('change', () => {
+        if (el('emq-cantidad').value) validacion.validarCampo('cantidad');
+    }));
+
+    const validacion = UI.form(form, { campos: {
+        empleado_id: (v) => v ? null : 'Elige el empacador responsable.',
+        tipo: (v) => v ? null : 'Elige el tipo de tabaco.',
+        cantidad: (v) => {
+            const c = C.entero(v);
+            if (!c) return 'Escribe una cantidad entera de tabacos, mayor que cero.';
+            const opcion = el('emq-tipo').selectedOptions[0];
+            const hay = opcion && opcion.dataset.disp !== undefined ? Number(opcion.dataset.disp) : null;
+            if (hay !== null && c > hay) return 'Solo hay ' + n(Math.max(hay, 0)) + ' disponibles de ese tabaco.';
+            const hayCajas = vacias(), necesarias = C.desglose(c, Number(el('emq-presentacion').value)).cajas;
+            return hayCajas !== null && necesarias > hayCajas ? 'Se necesitan ' + n(necesarias) + ' cajas vacías y hay ' + n(Math.max(hayCajas, 0)) + '.' : null;
+        }
+    }});
+});
+</script>
+<% } %>
 
 <%- include('../partials/footer') %>

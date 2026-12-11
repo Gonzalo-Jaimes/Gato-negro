@@ -114,25 +114,19 @@ Los tabacos entran al área de **Envolvedoras**, donde se recubren con su capa p
 ---
 
 ## 📦 Etapa 5: Proceso de Empaquetado Final (Empacadores)
-El último eslabón toma los tabacos ya anillados y envueltos para sellarlos en **Cajas (de 25 o 50 tabacos)** y armar los **Bultos Maestros** listos para despacho en camión.
+El último eslabón toma el **tabaco envuelto** y lo sella en **cajas de 25 o de 50**.
 
 * **Pantallas del Módulo:**
-  * Recepción Semanal de Empacadores: `/empacadores/recepcion` (`views/produccion/empaque_recepcion.ejs`)
-  * Despacho y Órdenes de Empaque: `/despachos_empaque` (`views/produccion/empaque_despacho.ejs`)
-* **Equivalencias Oficiales de Empaque en el Sistema:**
-  * **1 Caja de 25:** `25 tabacos`
-  * **1 Caja de 50:** `50 tabacos`
-  * **1 Bulto de 25:** `84 cajas × 25 tabacos` = **2,100 tabacos**
-  * **1 Bulto de 50:** `42 cajas × 50 tabacos` = **2,100 tabacos**
-* **Registro Diario (Lunes a Sábado) y Liquidación:**
-  1. En la tarjeta de cada empacador (ej. *José Jurado*, *Martín*, *Frank*) dentro de `/empacadores/recepcion`, se registran día por día (`Lunes` a `Sábado`):
-     * **Bultos de 25** terminados (`lun_bultos_25` ... `sab_bultos_25`)
-     * **Bultos de 50** terminados (`lun_bultos_50` ... `sab_bultos_50`)
-     * **Cajas Sueltas de 25** (`lun_cajas_25` ... `sab_cajas_25`)
-     * **Cajas Sueltas de 50** (`lun_cajas_50` ... `sab_cajas_50`)
-  2. La tarjeta calcula en tiempo real el total de tabacos empacados con la fórmula:
-     $$\text{Total Tabacos} = (\text{Bultos}_{25} \times 2100) + (\text{Bultos}_{50} \times 2100) + (\text{Cajas}_{25} \times 25) + (\text{Cajas}_{50} \times 50)$$
-  3. Al pulsar **"Liquidar Semana"** (`/empacadores/liquidar_semana/:id`) o recibir el pedido en `/recibir_empaque/:id`, se consolida el total de tabacos empacados, se suman al inventario de **Producto Terminado** (`Bultos de 50`, `Bultos de 25`, `Cajas de 50`, `Cajas de 25` por marca) y se genera el pago correspondiente para **Nómina**.
+  * Asignación de trabajo: `/despachos_empaque` (`views/produccion/empaque_despacho.ejs`)
+  * Recepción de producción: `/empacadores/recepcion` (`views/produccion/empaque_recepcion.ejs`)
+* **Equivalencias:**
+  * **1 bulto = 1.250 tabacos** (50 cajas de 25, o 25 cajas de 50)
+  * **1 caja de 25:** 25 tabacos · **1 caja de 50:** 50 tabacos
+* **Paso 5.1 — Asignación:** se elige el empacador, el tipo (**Envuelto Gato** o **Envuelto Intabaca**), la cantidad de tabacos y la presentación. El sistema muestra bultos y cajas, y descuenta `Tabacos Envueltos (Marca)` y las cajas vacías que se van a llenar, con sus `SALIDA` en el Kardex. Sin tabaco o sin cajas vacías suficientes no se asigna.
+* **Paso 5.2 — Recepción:** sobre una asignación abierta se registran bultos y tabacos adicionales. Se admiten entregas parciales; las cajas completas entran a `Cajas de 25/50 (Marca)`. Recibir más de lo asignado exige autorizarlo y escribir el motivo. Al completarse, los tabacos que no llenan una caja vuelven al inventario de origen.
+* **Anular** una asignación devuelve al inventario el tabaco que no haya quedado en cajas y las cajas vacías sin usar.
+* **Paso 5.3 — Liquidación y pago:** en la pantalla de recepción, **Por liquidar** suma las cajas recibidas de cada empacador ($140 la de 25, $400 la de 50). Al liquidar sale el comprobante y el pago se confirma en `/nomina`, que lo registra en el Kardex.
+* **Cajas vacías (insumo):** se ingresan desde el Kardex, categoría Insumos: `Cajas Vacías x25` y `x50`, de Gato e Intabaca. Hay que ingresarlas antes de asignar trabajo.
 
 ---
 
@@ -150,8 +144,8 @@ Siguiendo el caso real operativo de la fábrica:
 4. **Envoltura (`/envolvedoras/despacho` → `/envolvedoras/control`):**
    * Se le asignan los lotes separados por marca (Gato e Intabaca) más el Papel de Envoltura a **René**.
    * Se busca a **"René"** en el control diario, se registran sus cestas terminadas y al liquidar pasan al inventario como **Tabacos Envueltos (Gato)** y **Tabacos Envueltos (Intabaca)**.
-5. **Empaquetado (`/empacadores/recepcion`):**
-   * Se entregan los tabacos listos a **José Jurado**, quien los empaca durante la semana en **Bultos de 25** (84 paquetes × 25 = 2,100 uds), **Bultos de 50** (42 paquetes × 50 = 2,100 uds) y cajas sueltas, cerrando el ciclo hasta el camión de despacho.
+5. **Empaquetado (`/despachos_empaque` → `/empacadores/recepcion`):**
+   * Se le asignan 2.500 tabacos envueltos Gato a **José Jurado** en cajas de 50 (2 bultos, 50 cajas) y entrega por partes hasta completar.
 
 ---
 
@@ -164,4 +158,4 @@ Siguiendo el caso real operativo de la fábrica:
 | **2. Recepción Tabaco** | Fabriquín | `/recepcion_diaria`, `/liquidar_semana/:id` | `fabriquines_diario.ejs` | `recepcion_diaria`, `produccion_fabriquines` |
 | **3. Anillado** | Anillador | `/anilladores/despacho`, `/anilladores/recepcion` | `anilladores_despacho.ejs`, `anilladores_recepcion.ejs` | `empleados_anilladores`, `recepcion_diaria_anilladores`, `tareas_anilladores` |
 | **4. Envoltura** | Envolvedora | `/envolvedoras/despacho`, `/envolvedoras/control` | `envolvedoras_despacho.ejs`, `envolvedoras_control.ejs` | `empleados_envolvedoras`, `recepcion_envolvedoras` |
-| **5. Empaquetado** | Empacador | `/empacadores/recepcion`, `/despachos_empaque` | `empaque_recepcion.ejs`, `empaque_despacho.ejs` | `empleados_empacadores`, `recepcion_empacadores`, `pedidos` |
+| **5. Empaquetado** | Empacador | `/empacadores/recepcion`, `/despachos_empaque` | `empaque_recepcion.ejs`, `empaque_despacho.ejs` | `empleados_empacadores`, `asignaciones_empaque`, `recepciones_empaque`, `liquidaciones_empaque` |

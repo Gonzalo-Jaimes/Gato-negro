@@ -57,9 +57,21 @@ router.get('/nomina', isAdmin, async (req, res) => {
     const { data: liqAnil } = await supabase.from('recepcion_diaria_anilladores').select('*, empleados_anilladores(nombre)').in('estado', ESTADOS);
     const { data: liqEnv } = await supabase.from('recepcion_envolvedoras').select('*').in('estado', ESTADOS);
     const { data: empEnv } = await supabase.from('empleados_envolvedoras').select('id, codigo, nombre');
+    // Sin v4.0_pago_empacadores.sql estas consultas devuelven error y Nómina sigue con los demás roles
+    const { data: liqEmp } = await supabase.from('liquidaciones_empaque').select('*').in('estado', ESTADOS);
+    const { data: empEmp } = await supabase.from('empleados_empacadores').select('id, codigo, nombre');
     const DIAS = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab'];
 
     const liquidaciones = [
+        ...(liqEmp || []).map(r => {
+            const e = (empEmp || []).find(x => x.id === r.empleado_id);
+            return {
+                tipo: 'empacador', id: r.id, fecha: r.fecha, pagado: r.estado === 'pagado_y_archivado',
+                nombre: e ? (e.codigo ? e.codigo + ' - ' : '') + e.nombre : 'S/N',
+                total: r.total,
+                urlComprobante: '/empacadores/liquidacion/' + r.id, urlPagar: '/empacadores/pagar/' + r.id
+            };
+        }),
         ...(liqFab || []).map(r => ({
             tipo: 'fabriquin', id: r.id, fecha: r.semana_inicio, pagado: r.estado === 'pagado_y_archivado',
             nombre: r.empleados_fabriquines ? r.empleados_fabriquines.codigo + ' - ' + r.empleados_fabriquines.nombre : 'S/N',
